@@ -1,0 +1,24 @@
+# Private runtime and project data
+.ai-writing-ide-feedback.json
+
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+!.env.sample
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa
+id_ed25519
+
+# Generated files and private backups
+__pycache__/
+*.py[cod]
+node_modules/
+dist/
+dist-ssr/
+coverage/
+*.log
+*.bundle

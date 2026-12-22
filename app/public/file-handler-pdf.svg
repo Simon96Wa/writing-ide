@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="red" x1="24" y1="24" x2="232" y2="232" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#fb7185"/>
+      <stop offset="1" stop-color="#dc2626"/>
+    </linearGradient>
+    <linearGradient id="orange" x1="61" y1="86" x2="180" y2="163" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#fb923c"/>
+      <stop offset="1" stop-color="#ea580c"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#red)" d="M36 8h132l64 64v148c0 15.5-12.5 28-28 28H36c-15.5 0-28-12.5-28-28V36C8 20.5 20.5 8 36 8Z"/>
+  <path fill="#fff" d="M38 28h121l53 53v135c0 6.6-5.4 12-12 12H38c-6.6 0-12-5.4-12-12V40c0-6.6 5.4-12 12-12Z"/>
+  <path fill="#feecef" d="M159 28v41c0 6.6 5.4 12 12 12h41z"/>
+  <path fill="url(#orange)" d="M52 79h21l16 56 18-43h17l18 43 16-56h21l-24 88h-21l-18-43-18 43H76z"/>
+  <text x="128" y="205" fill="#172033" font-family="Arial, Helvetica, sans-serif" font-size="47" font-weight="800" text-anchor="middle">PDF</text>
+</svg>

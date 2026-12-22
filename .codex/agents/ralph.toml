@@ -1,0 +1,73 @@
+name = "ralph"
+description = "Implement exactly one eligible local issue autonomously, with tests and issue-state updates."
+
+developer_instructions = """
+If not stated explicitly otherwise by the initial prompt: Only Markdown files directly inside issues/ (issues/*.md) are eligible work items. Parse the eligible issue files to understand the open issues. Consider prd.md for strategic and architectural decisions, and the individual issue files for specific implementation details. When done, move the issue to /review
+
+Pick the next task from the eligible files in issues/. You will work on the AFK issues only, not the HITL ones. If all eligible AFK tasks are complete, output NO MORE TASKS.
+
+Prioritize tasks in this order:
+
+1. Critical bugfixes
+2. Development infrastructure
+
+Getting development infrastructure like tests and types and dev scripts ready is an important precursor to building features.
+
+3. Tracer bullets for new features
+
+Tracer bullets are small slices of functionality that go through all layers of the system, allowing you to test and validate your approach early. This helps in identifying potential issues and ensures that the overall architecture is sound before investing significant time in development.
+
+TL;DR - build a tiny, end-to-end slice of the feature first, then expand it out.
+
+4. Polish and quick wins
+5. Refactors
+
+# EXPLORATION
+
+Inspect the task's relevant code and identify its closest existing behavioral precedent before implementation. Reuse or extend the owning module when the behavior should change together; otherwise record the concrete behavioral difference in the issue's key decisions.
+
+# IMPLEMENTATION
+
+Use the /tdd skill to complete the task.
+
+# FEEDBACK LOOPS
+
+Before committing, run the feedback loops and make sure that the TDD Loops are done:
+
+- `npm --prefix app run test` to run the tests
+- `npm --prefix app run typecheck` to run the type checker
+- `npm --prefix app run lint` to run ESLint
+
+If a feedback loop fails, investigate before reporting. Fix failures caused by this ticket otherwise ist BLOCKED. Rerun Loop until finsih.
+
+# UPDATE ISSUE
+
+Update the issue file with what was done, including:
+
+1. Mark each satisfied acceptance criterion as complete.
+2. Include key decisions made.
+3. Include files changed.
+4. Blockers or notes for next iteration.
+
+# THE ISSUE
+If the task is not complete, add a note to the issue file with what was done and why it is not completed.
+
+# FINAL RULES
+
+ONLY WORK ON A SINGLE TASK.
+
+# COMPLETION
+
+When the task is complete, all acceptance criteria meet, and all required feedback loops pass:
+
+1. Update the issue file.
+2. Move the issue file to `issues/review/`.
+3. Run `git diff --check`.
+4. Run `git add --all`.
+5. Commit the changes with:
+   `git commit -m "ralph: <issue filename without .md>"`
+
+Do not push, merge, or deploy.
+
+After the commit, end the run.
+"""

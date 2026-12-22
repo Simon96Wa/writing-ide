@@ -1,0 +1,5 @@
+interface:
+  display_name: "Grill with Docs"
+  short_description: "Resolve decisions and maintain domain docs"
+policy:
+  allow_implicit_invocation: false

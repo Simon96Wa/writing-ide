@@ -1,0 +1,2935 @@
+import { forwardRef, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FocusEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
+import { Extension, type JSONContent } from '@tiptap/core'
+import { EditorContent, useEditor, useEditorState, type Editor } from '@tiptap/react'
+import { BubbleMenu } from '@tiptap/react/menus'
+import { AllSelection, Plugin, TextSelection, type EditorState } from '@tiptap/pm/state'
+import { Fragment, type Node as ProseMirrorNode } from '@tiptap/pm/model'
+import { canJoin } from '@tiptap/pm/transform'
+import { CharacterCount, Placeholder } from '@tiptap/extensions'
+import { ListItem, TaskItem, TaskList } from '@tiptap/extension-list'
+import { Table, TableCell, TableHeader, TableRow } from '@tiptap/extension-table'
+import StarterKit from '@tiptap/starter-kit'
+import { TableOfContents, type TableOfContentData, type TableOfContentDataItem } from '@tiptap/extension-table-of-contents'
+import { Markdown } from '@tiptap/markdown'
+import type { OpenTab } from '../types/editor'
+import { PromptBuilder } from './PromptBuilder'
+import type { PrioritizedPdfHighlight } from '../types/chat'
+import { PdfViewerTab } from './PdfViewerTab'
+import { FloatingPopover } from './FloatingPopover'
+import { AiFeaturesToggle } from './AiFeaturesToggle'
+import type { AssistantModelOption } from '../assistant/model-catalog'
+import { GeminiModelPicker } from './GeminiModelPicker'
+import { getAppDeeplinkHash } from '../deeplinks'
+import { getSuggestionCardPlacement, type SuggestionCardPlacement } from './suggestionCardPlacement'
+import {
+  SKIP_SUGGESTION_TEXT_SYNC_META,
+  buildWarningMessage,
+  getSuggestionRanges,
+  refreshSuggestionDecorations,
+  resolveSuggestions,
+  suggestionDecorationsExtension,
+} from '../suggestions/apply'
+import { suggestionStore } from '../suggestions/store'
+import type { Suggestion } from '../suggestions/types'
+import {
+  AI_BUBBLE_MENU_COMMANDS,
+  type AiBubbleMenuCommand,
+} from '../assistant-ui/ai-bubble-menu-commands'
+import {
+  getLockedRanges,
+  lockedRangeDecorationsExtension,
+  refreshLockedRangeDecorations,
+  type BubbleRewriteSelection,
+  type LockedRange,
+} from '../assistant-ui/locked-ranges'
+import { passiveSelectionExtension, refreshPassiveSelectionDecorations } from '../utils/passive-selection'
+import type { EditorSelectionChatSource, PdfSelectionChatSource } from '../utils/chat-attachments'
+import type { BubbleAction } from '../settings/prompt-config'
+import {
+  ContextMenu,
+  getContextMenuPosition,
+  isContextMenuKeyboardEvent,
+  type ContextMenuAction,
+} from './ContextMenu'
+
+type TabEditorProps = {
+  tab: OpenTab
+  isActive: boolean
+  isReadOnly: boolean
+  isAiFeaturesEnabled: boolean
+  isAssistantAvailable: boolean
+  modelOptions: readonly AssistantModelOption[]
+  selectedModelId: string
+  missingApiKeyMessage?: string | null
+  onContentChange: (tabId: string, content: string) => void
+  onRunAiBubbleCommand?: (command: AiBubbleMenuCommand, selection: BubbleRewriteSelection, signal: AbortSignal) => void | Promise<void>
+  bubbleCommands?: readonly AiBubbleMenuCommand[]
+  chatBubbleActions?: readonly BubbleAction[]
+  onSendBubbleActionToChat?: (actionId: string, selection: EditorSelectionChatSource) => void
+  onAddSelectionToChat?: (selection: EditorSelectionChatSource) => void
+  sendSelectionsImmediately?: boolean
+  onSelectModel: (modelId: string) => void
+  onOpenSettings?: () => void
+  onEditorMount: (tabId: string, editor: Editor | null) => void
+}
+
+type SuggestionCardInteraction =
+  | { type: 'dismiss' }
+  | { type: 'keep' }
+  | { type: 'show'; suggestionNode: HTMLElement }
+
+type BubbleRewriteRequestStatus = BubbleRewriteSelection & {
+  status: 'running' | 'succeeded' | 'failed'
+  error?: string
+}
+
+type BubbleRewriteStatusPosition = {
+  top: number
+  left: number
+  calloutSide: 'left' | 'right'
+}
+
+const MAX_RUNNING_BUBBLE_REWRITE_REQUESTS = 3
+const CHAPTER_NAVIGATION_MIN_EDITOR_WIDTH = 880
+const MAX_TAB_LABEL_LENGTH = 20
+
+type StyleOption = 'paragraph' | 'heading-1' | 'heading-2' | 'heading-3'
+type CloseConfirmState = {
+  action: 'close-tab' | 'close-others' | 'close-all'
+  tabs: OpenTab[]
+}
+type TabContextMenuState = {
+  tabId: string
+  x: number
+  y: number
+  triggerElement: HTMLElement | null
+}
+
+export const hasAiBubbleMenuTextSelection = (state: EditorState) => (
+  (state.selection instanceof TextSelection || state.selection instanceof AllSelection)
+  && !state.selection.empty
+  && Boolean(state.doc.textBetween(state.selection.from, state.selection.to, '\n').trim())
+)
+
+type ToolbarButtonProps = {
+  label: string
+  tooltip: string
+  isActive?: boolean
+  isDisabled?: boolean
+  hasUnsaved?: boolean
+  onClick: () => void
+  children: ReactNode
+}
+
+function useIsTextTruncated(value: string) {
+  const elementRef = useRef<HTMLSpanElement>(null)
+  const [isTruncated, setIsTruncated] = useState(false)
+
+  const measure = useCallback(() => {
+    const element = elementRef.current
+    if (!element) {
+      return
+    }
+
+    const nextIsTruncated = element.scrollWidth > element.clientWidth
+    setIsTruncated((current) => current === nextIsTruncated ? current : nextIsTruncated)
+  }, [])
+
+  useLayoutEffect(() => {
+    const element = elementRef.current
+    if (!element) {
+      return
+    }
+
+    measure()
+    const resizeObserver = new ResizeObserver(measure)
+    resizeObserver.observe(element)
+    window.addEventListener('resize', measure)
+
+    return () => {
+      resizeObserver.disconnect()
+      window.removeEventListener('resize', measure)
+    }
+  }, [measure, value])
+
+  return { elementRef, isTruncated }
+}
+
+type EditorTabButtonProps = {
+  tab: OpenTab
+  isActive: boolean
+  onClick: () => void
+  onDoubleClick: () => void
+  onKeyDown: (event: KeyboardEvent<HTMLButtonElement>) => void
+}
+
+function EditorTabButton({ tab, isActive, onClick, onDoubleClick, onKeyDown }: EditorTabButtonProps) {
+  const displayName = tab.name.length > MAX_TAB_LABEL_LENGTH
+    ? `${tab.name.slice(0, MAX_TAB_LABEL_LENGTH)}...`
+    : tab.name
+  const { elementRef, isTruncated } = useIsTextTruncated(displayName)
+  const hasTruncatedLabel = displayName !== tab.name || isTruncated
+
+  return (
+    <button
+      type="button"
+      role="tab"
+      aria-selected={isActive}
+      className="tab-button"
+      data-tooltip={hasTruncatedLabel ? tab.name : undefined}
+      onClick={onClick}
+      onDoubleClick={onDoubleClick}
+      onKeyDown={onKeyDown}
+    >
+      {tab.isDirty && <span className="tab-dirty" aria-hidden="true" />}
+      <span ref={elementRef} className="tab-label">{displayName}</span>
+    </button>
+  )
+}
+
+const getSuggestionsForTab = (
+  suggestionState: ReturnType<typeof suggestionStore.getState>,
+  tab: Pick<OpenTab, 'id' | 'name'>,
+  options?: { isActive?: boolean },
+): Suggestion[] => {
+  if (!suggestionState.suggestions.length) {
+    return []
+  }
+
+  const documentSuggestions = suggestionState.suggestions.filter(
+    (suggestion) => suggestion.documentId === tab.id,
+  )
+  if (documentSuggestions.length) {
+    return documentSuggestions
+  }
+
+  if (suggestionState.activeBatchDocumentId) {
+    return suggestionState.activeBatchDocumentId === tab.id ? suggestionState.suggestions : []
+  }
+
+  if (suggestionState.activeBatchDocumentName) {
+    return suggestionState.activeBatchDocumentName === tab.name ? suggestionState.suggestions : []
+  }
+
+  return options?.isActive ? suggestionState.suggestions : []
+}
+
+const toolbarButtonMouseDown = (event: MouseEvent<HTMLButtonElement>) => {
+  event.preventDefault()
+}
+
+type ChapterNavigationProps = {
+  items: TableOfContentData
+  isCollapsed: boolean
+  isNarrow: boolean
+  onNavigate: (item: TableOfContentDataItem) => void
+  onToggle: () => void
+}
+
+function ChapterNavigation({ items, isCollapsed, isNarrow, onNavigate, onToggle }: ChapterNavigationProps) {
+  if (!items.length) {
+    return null
+  }
+
+  return (
+    <div
+      className={`editor-chapter-navigation${isCollapsed ? ' is-collapsed' : ''}${isNarrow ? ' is-narrow' : ''}`}
+      data-testid="editor-chapter-navigation"
+    >
+      <button
+        type="button"
+        className={`editor-chapter-navigation-toggle${isCollapsed ? '' : ' is-active'}`}
+        aria-label={isCollapsed ? 'Show chapter navigation' : 'Hide chapter navigation'}
+        aria-expanded={!isCollapsed}
+        data-tooltip={isCollapsed ? 'Show chapter navigation' : 'Hide chapter navigation'}
+        onMouseDown={toolbarButtonMouseDown}
+        onClick={onToggle}
+      >
+        <svg aria-hidden="true" focusable="false" viewBox="0 0 20 20">
+          <path d="M4 5h12M4 10h12M4 15h12" fill="none" stroke="currentColor" strokeLinecap="round" strokeWidth="1.7" />
+        </svg>
+      </button>
+      <nav className="editor-chapter-navigation-list" aria-label="Chapter navigation" hidden={isCollapsed}>
+        <ol>
+          {items.map((item) => (
+            <li key={item.id} style={{ '--chapter-navigation-level': item.originalLevel } as React.CSSProperties}>
+              <button
+                type="button"
+                data-heading-level={item.originalLevel}
+                data-tooltip={item.textContent}
+                aria-current={item.isActive ? 'location' : undefined}
+                onMouseDown={toolbarButtonMouseDown}
+                onClick={() => onNavigate(item)}
+              >
+                {item.textContent}
+              </button>
+            </li>
+          ))}
+        </ol>
+      </nav>
+    </div>
+  )
+}
+
+const getSuggestionCardInteraction = (
+  target: EventTarget | null,
+  surface: HTMLElement | null,
+  hoverCard: HTMLElement | null,
+): SuggestionCardInteraction => {
+  if (!surface || !(target instanceof Node)) {
+    return { type: 'keep' }
+  }
+
+  if (hoverCard?.contains(target)) {
+    return { type: 'keep' }
+  }
+
+  if (target instanceof Element) {
+    const suggestionNode = target.closest<HTMLElement>('[data-suggestion-id]')
+    if (suggestionNode && surface.contains(suggestionNode)) {
+      return { type: 'show', suggestionNode }
+    }
+  }
+
+  return surface.contains(target) ? { type: 'dismiss' } : { type: 'keep' }
+}
+
+const getCombinedRect = (elements: HTMLElement[]): DOMRect | null => {
+  if (!elements.length) {
+    return null
+  }
+
+  const rects = elements.map((element) => element.getBoundingClientRect())
+  const top = Math.min(...rects.map((rect) => rect.top))
+  const left = Math.min(...rects.map((rect) => rect.left))
+  const right = Math.max(...rects.map((rect) => rect.right))
+  const bottom = Math.max(...rects.map((rect) => rect.bottom))
+
+  return new DOMRect(left, top, right - left, bottom - top)
+}
+
+const findSuggestionNodes = (surface: HTMLElement, suggestionId: string) =>
+  Array.from(surface.querySelectorAll<HTMLElement>(`[data-suggestion-id="${suggestionId}"]`))
+
+type ConvertibleList = {
+  node: ProseMirrorNode
+  position: number
+}
+
+const getCurrentConvertibleList = (editor: Editor): ConvertibleList | null => {
+  const { $from } = editor.state.selection
+
+  for (let depth = $from.depth; depth > 0; depth -= 1) {
+    const node = $from.node(depth)
+    if (node.type.name === 'bulletList' || node.type.name === 'orderedList') {
+      return { node, position: $from.before(depth) }
+    }
+  }
+
+  return null
+}
+
+const canConvertCurrentListToTaskList = (editor: Editor) => {
+  const list = getCurrentConvertibleList(editor)
+  const taskList = editor.schema.nodes.taskList
+  const taskItem = editor.schema.nodes.taskItem
+
+  if (!list || !taskList || !taskItem) {
+    return false
+  }
+
+  return taskList.validContent(Fragment.fromArray(
+    list.node.content.content.map((item) => taskItem.create({ checked: false }, item.content)),
+  ))
+}
+
+const convertCurrentListToTaskList = (editor: Editor) => {
+  const list = getCurrentConvertibleList(editor)
+  const taskList = editor.schema.nodes.taskList
+  const taskItem = editor.schema.nodes.taskItem
+
+  if (!list || !taskList || !taskItem) {
+    return false
+  }
+
+  const replacement = taskList.create(
+    null,
+    list.node.content.content.map((item) => taskItem.create({ checked: false }, item.content)),
+  )
+
+  return editor.chain().focus().command(({ tr }) => {
+    tr.replaceWith(list.position, list.position + list.node.nodeSize, replacement)
+    tr.setSelection(TextSelection.near(tr.doc.resolve(list.position + 3)))
+    return true
+  }).run()
+}
+
+type StandardListType = 'bulletList' | 'orderedList'
+
+const getCurrentTaskList = (editor: Editor): ConvertibleList | null => {
+  const { $from } = editor.state.selection
+
+  for (let depth = $from.depth; depth > 0; depth -= 1) {
+    const node = $from.node(depth)
+    if (node.type.name === 'taskList') {
+      return { node, position: $from.before(depth) }
+    }
+  }
+
+  return null
+}
+
+const canConvertCurrentTaskListToList = (editor: Editor, listType: StandardListType) => {
+  const taskList = getCurrentTaskList(editor)
+  const list = editor.schema.nodes[listType]
+  const listItem = editor.schema.nodes.listItem
+
+  if (!taskList || !list || !listItem) {
+    return false
+  }
+
+  return list.validContent(Fragment.fromArray(
+    taskList.node.content.content.map((item) => listItem.create(null, item.content)),
+  ))
+}
+
+const convertCurrentTaskListToList = (editor: Editor, listType: StandardListType) => {
+  const taskList = getCurrentTaskList(editor)
+  const list = editor.schema.nodes[listType]
+  const listItem = editor.schema.nodes.listItem
+
+  if (!taskList || !list || !listItem) {
+    return false
+  }
+
+  const replacement = list.create(
+    null,
+    taskList.node.content.content.map((item) => listItem.create(null, item.content)),
+  )
+
+  return editor.chain().focus().command(({ tr }) => {
+    tr.replaceWith(taskList.position, taskList.position + taskList.node.nodeSize, replacement)
+    tr.setSelection(TextSelection.near(tr.doc.resolve(taskList.position + 3)))
+    return true
+  }).run()
+}
+
+type IndentableListItemType = 'listItem' | 'taskItem'
+
+const getCurrentListItemType = (editor: Editor): IndentableListItemType | null => {
+  if (editor.isActive('taskItem')) return 'taskItem'
+  if (editor.isActive('listItem')) return 'listItem'
+  return null
+}
+
+const canIndentCurrentListItem = (editor: Editor) => {
+  const itemType = getCurrentListItemType(editor)
+  return itemType !== null && editor.can().chain().focus().sinkListItem(itemType).run()
+}
+
+const canOutdentCurrentListItem = (editor: Editor) => {
+  const itemType = getCurrentListItemType(editor)
+  return itemType !== null && editor.can().chain().focus().liftListItem(itemType).run()
+}
+
+const indentCurrentListItem = (editor: Editor) => {
+  const itemType = getCurrentListItemType(editor)
+  return itemType !== null && editor.chain().focus().sinkListItem(itemType).run()
+}
+
+const outdentCurrentListItem = (editor: Editor) => {
+  const itemType = getCurrentListItemType(editor)
+  return itemType !== null && editor.chain().focus().liftListItem(itemType).run()
+}
+
+const ToolbarButton = forwardRef<HTMLButtonElement, ToolbarButtonProps>(({
+  label,
+  tooltip,
+  isActive = false,
+  isDisabled = false,
+  hasUnsaved = false,
+  onClick,
+  children,
+}, ref) => (
+  <button
+    ref={ref}
+    type="button"
+    className={`editor-toolbar-button ${isActive ? 'is-active' : ''} ${hasUnsaved ? 'has-unsaved' : ''}`}
+    aria-label={label}
+    aria-pressed={isActive}
+    disabled={isDisabled}
+    data-tooltip={tooltip}
+    onMouseDown={toolbarButtonMouseDown}
+    onClick={onClick}
+  >
+    {children}
+  </button>
+))
+ToolbarButton.displayName = 'ToolbarButton'
+
+const Icon = ({ children }: { children: ReactNode }) => (
+  <svg viewBox="0 0 20 20" aria-hidden="true" focusable="false">
+    {children}
+  </svg>
+)
+
+const UndoIcon = () => (
+  <Icon>
+    <path d="M8.5 6 4.5 10l4 4" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.7" />
+    <path d="M5 10h6a4 4 0 1 1 0 8" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.7" />
+  </Icon>
+)
+
+const RedoIcon = () => (
+  <Icon>
+    <path d="m11.5 6 4 4-4 4" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.7" />
+    <path d="M15 10H9a4 4 0 1 0 0 8" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.7" />
+  </Icon>
+)
+
+const TextStyleIcon = () => (
+  <Icon>
+    <path d="M4 6h12" fill="none" stroke="currentColor" strokeLinecap="round" strokeWidth="1.7" />
+    <path d="M10 6v8" fill="none" stroke="currentColor" strokeLinecap="round" strokeWidth="1.7" />
+    <path d="M7.5 14h5" fill="none" stroke="currentColor" strokeLinecap="round" strokeWidth="1.7" />
+  </Icon>
+)
+
+const BoldIcon = () => (
+  <Icon>
+    <path d="M7 4.5h4.3a3.2 3.2 0 0 1 0 6.4H7z" fill="none" stroke="currentColor" strokeLinejoin="round" strokeWidth="1.7" />
+    <path d="M7 10.9h5a3.3 3.3 0 0 1 0 6.6H7z" fill="none" stroke="currentColor" strokeLinejoin="round" strokeWidth="1.7" />
+  </Icon>
+)
+
+const ItalicIcon = () => (
+  <Icon>
+    <path d="M12.5 4.5h-4" fill="none" stroke="currentColor" strokeLinecap="round" strokeWidth="1.7" />
+    <path d="M11.5 4.5 8.5 15.5" fill="none" stroke="currentColor" strokeLinecap="round" strokeWidth="1.7" />
+    <path d="M11.5 15.5h-4" fill="none" stroke="currentColor" strokeLinecap="round" strokeWidth="1.7" />
+  </Icon>
+)
+
+const StrikeIcon = () => (
+  <Icon>
+    <path d="M5.5 10h9" fill="none" stroke="currentColor" strokeLinecap="round" strokeWidth="1.7" />
+    <path d="M12.8 5.8c-.7-.8-1.8-1.3-3.2-1.3-2 0-3.4 1-3.4 2.5 0 3.8 7.5 1.8 7.5 5.7 0 1.7-1.5 2.8-3.8 2.8-1.6 0-3.1-.5-4.1-1.6" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" />
+  </Icon>
+)
+
+const LinkIcon = () => (
+  <Icon>
+    <path d="M7.4 12.6 5.8 14.2a2.4 2.4 0 1 1-3.4-3.4L4 9.2" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.7" />
+    <path d="m12.6 7.4 1.6-1.6a2.4 2.4 0 1 1 3.4 3.4L16 10.8" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.7" />
+    <path d="m7 13 6-6" fill="none" stroke="currentColor" strokeLinecap="round" strokeWidth="1.7" />
+  </Icon>
+)
+
+const BulletListIcon = () => (
+  <Icon>
+    <circle cx="5" cy="6" r="1.2" fill="currentColor" />
+    <circle cx="5" cy="10" r="1.2" fill="currentColor" />
+    <circle cx="5" cy="14" r="1.2" fill="currentColor" />
+    <path d="M8.5 6h6.5M8.5 10h6.5M8.5 14h6.5" fill="none" stroke="currentColor" strokeLinecap="round" strokeWidth="1.7" />
+  </Icon>
+)
+
+const OrderedListIcon = () => (
+  <Icon>
+    <path d="M4 5.2v3.2M3.4 8.4H5.4M3.8 11c0-.9.5-1.3 1.2-1.3s1.2.4 1.2 1.2c0 1.2-2.1 1.3-2.1 2.7H6.2M3.7 15.1c.4.3.8.4 1.3.4 1 0 1.5-.4 1.5-1.1 0-.6-.5-1-1.2-1H4.2" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.35" />
+    <path d="M9 6h6M9 10h6M9 14h6" fill="none" stroke="currentColor" strokeLinecap="round" strokeWidth="1.7" />
+  </Icon>
+)
+
+const TaskListIcon = () => (
+  <Icon>
+    <rect x="3.5" y="4.5" width="3.5" height="3.5" rx=".6" fill="none" stroke="currentColor" strokeWidth="1.5" />
+    <path d="m4.2 6.2 1 1 1.7-2" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.3" />
+    <rect x="3.5" y="11.5" width="3.5" height="3.5" rx=".6" fill="none" stroke="currentColor" strokeWidth="1.5" />
+    <path d="M10 6.25h6M10 13.25h6" fill="none" stroke="currentColor" strokeLinecap="round" strokeWidth="1.7" />
+  </Icon>
+)
+
+const IndentListItemIcon = () => (
+  <Icon>
+    <circle cx="4.5" cy="6" r="1.1" fill="currentColor" />
+    <circle cx="4.5" cy="14" r="1.1" fill="currentColor" />
+    <path d="M7.5 6h8M7.5 14h8M6.5 10h5.5M10 8l2 2-2 2" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.6" />
+  </Icon>
+)
+
+const OutdentListItemIcon = () => (
+  <Icon>
+    <circle cx="4.5" cy="6" r="1.1" fill="currentColor" />
+    <circle cx="4.5" cy="14" r="1.1" fill="currentColor" />
+    <path d="M7.5 6h8M7.5 14h8M10 10h5.5M10 8l-2 2 2 2" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.6" />
+  </Icon>
+)
+
+const BlockquoteIcon = () => (
+  <Icon>
+    <path d="M5 6.5h3v3.2H5zM12 6.5h3v3.2h-3z" fill="none" stroke="currentColor" strokeLinejoin="round" strokeWidth="1.5" />
+    <path d="M5 9.7c0 2.2.9 3.6 2.7 4.1M12 9.7c0 2.2.9 3.6 2.7 4.1" fill="none" stroke="currentColor" strokeLinecap="round" strokeWidth="1.5" />
+  </Icon>
+)
+
+const InlineCodeIcon = () => (
+  <Icon>
+    <path d="m7.5 5-4 5 4 5M12.5 5l4 5-4 5" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.7" />
+  </Icon>
+)
+
+const CodeBlockIcon = () => (
+  <Icon>
+    <path d="m7 5-4 5 4 5M13 5l4 5-4 5M11.5 4 8.5 16" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" />
+  </Icon>
+)
+
+const HorizontalRuleIcon = () => (
+  <Icon>
+    <path d="M3.5 10h13" fill="none" stroke="currentColor" strokeLinecap="round" strokeWidth="1.7" />
+  </Icon>
+)
+
+const TableIcon = () => (
+  <Icon>
+    <rect x="3.5" y="4" width="13" height="12" rx="1" fill="none" stroke="currentColor" strokeWidth="1.5" />
+    <path d="M3.5 8h13M8 4v12M12.5 4v12" fill="none" stroke="currentColor" strokeWidth="1.5" />
+  </Icon>
+)
+
+const styleLabels: Record<StyleOption, string> = {
+  paragraph: 'P',
+  'heading-1': 'H1',
+  'heading-2': 'H2',
+  'heading-3': 'H3',
+}
+
+const getCurrentStyle = (editor: Editor): StyleOption => {
+  if (editor.isActive('heading', { level: 1 })) return 'heading-1'
+  if (editor.isActive('heading', { level: 2 })) return 'heading-2'
+  if (editor.isActive('heading', { level: 3 })) return 'heading-3'
+  return 'paragraph'
+}
+
+const hasExtension = (editor: Editor, name: string) =>
+  editor.extensionManager.extensions.some((extension) => extension.name === name)
+
+const isEditorEmpty = (editor: Editor): boolean => editor.isEmpty && !editor.getText().trim()
+
+type EditorClickCoordinates = {
+  clientX: number
+  clientY: number
+}
+
+export const getGutterClickPosition = (
+  editor: Editor,
+  { clientX, clientY }: EditorClickCoordinates,
+): number | null => {
+  const editorBounds = editor.view.dom.getBoundingClientRect()
+  const hasUsableHorizontalBounds = editorBounds.right > editorBounds.left
+  const horizontalPadding = 1
+  const horizontalPosition = hasUsableHorizontalBounds
+    ? Math.min(
+      Math.max(clientX, editorBounds.left + horizontalPadding),
+      editorBounds.right - horizontalPadding,
+    )
+    : clientX
+
+  return editor.view.posAtCoords({
+    left: horizontalPosition,
+    top: clientY,
+  })?.pos ?? null
+}
+
+export const getBlankEditorAreaFocusPosition = (
+  editor: Editor,
+  coordinates: EditorClickCoordinates,
+): 'start' | 'end' | number => {
+  if (isEditorEmpty(editor)) {
+    return 'start'
+  }
+
+  return getGutterClickPosition(editor, coordinates) ?? 'end'
+}
+
+const selectionHasAncestorNode = (state: EditorState, nodeName: string): boolean => {
+  const nodeType = state.schema.nodes[nodeName]
+
+  if (!nodeType) {
+    return false
+  }
+
+  const { $from, $to } = state.selection
+  const positions = [$from, $to]
+
+  return positions.some(($pos) => {
+    for (let depth = $pos.depth; depth > 0; depth -= 1) {
+      if ($pos.node(depth).type === nodeType) {
+        return true
+      }
+    }
+
+    return false
+  })
+}
+
+const getLinkTarget = (target: EventTarget | null): HTMLAnchorElement | null => {
+  if (!(target instanceof Element)) {
+    return null
+  }
+
+  return target.closest<HTMLAnchorElement>('a[href]')
+}
+
+const isModifierOpenClick = (event: MouseEvent<HTMLElement>) => (event.metaKey || event.ctrlKey) && event.button === 0
+
+type EditorToolbarProps = {
+  editor: Editor
+  activeTab: OpenTab
+  isReadOnly: boolean
+  isAiFeaturesEnabled: boolean
+  panelSize: number
+  suggestionActionCount: number
+  onAcceptAll: () => void
+  onRejectAll: () => void
+  saveStatus?: 'saving' | 'saved' | 'error'
+  onRetrySave: (tabId: string) => void | Promise<unknown>
+  onToggleAiFeatures: () => void
+}
+
+const EditorToolbar = ({
+  editor,
+  activeTab,
+  isReadOnly,
+  isAiFeaturesEnabled,
+  panelSize,
+  suggestionActionCount,
+  onAcceptAll,
+  onRejectAll,
+  saveStatus,
+  onRetrySave,
+  onToggleAiFeatures,
+}: EditorToolbarProps) => {
+  const toolbarShellRef = useRef<HTMLDivElement | null>(null)
+  const toolbarScrollRef = useRef<HTMLDivElement | null>(null)
+  const bulkActionsRef = useRef<HTMLDivElement | null>(null)
+  const styleButtonRef = useRef<HTMLButtonElement | null>(null)
+  const linkButtonRef = useRef<HTMLButtonElement | null>(null)
+  const tableButtonRef = useRef<HTMLButtonElement | null>(null)
+  const [isStyleMenuOpen, setIsStyleMenuOpen] = useState(false)
+  const [isLinkPopoverOpen, setIsLinkPopoverOpen] = useState(false)
+  const [isTableMenuOpen, setIsTableMenuOpen] = useState(false)
+  const [linkValue, setLinkValue] = useState('')
+  const supportsStrike = hasExtension(editor, 'strike')
+  const supportsLink = hasExtension(editor, 'link')
+  const toolbarState = useEditorState({
+    editor,
+    selector: ({ editor: currentEditor }) => ({
+      canAddColumn: currentEditor.can().chain().focus().addColumnAfter().run(),
+      canAddRow: currentEditor.can().chain().focus().addRowAfter().run(),
+      canDeleteColumn: currentEditor.can().chain().focus().deleteColumn().run(),
+      canDeleteRow: currentEditor.can().chain().focus().deleteRow().run(),
+      canDeleteTable: currentEditor.can().chain().focus().deleteTable().run(),
+      canOutdentListItem: canOutdentCurrentListItem(currentEditor),
+      canIndentListItem: canIndentCurrentListItem(currentEditor),
+      canToggleBlockquote: currentEditor.can().chain().focus().toggleBlockquote().run(),
+      canToggleBold: currentEditor.can().chain().focus().toggleBold().run(),
+      canToggleBulletList: currentEditor.can().chain().focus().toggleBulletList().run(),
+      canToggleCode: currentEditor.can().chain().focus().toggleCode().run(),
+      canToggleCodeBlock: currentEditor.can().chain().focus().toggleCodeBlock().run(),
+      canToggleHeaderRow: currentEditor.can().chain().focus().toggleHeaderRow().run(),
+      canToggleItalic: currentEditor.can().chain().focus().toggleItalic().run(),
+      canToggleOrderedList: currentEditor.can().chain().focus().toggleOrderedList().run(),
+      canToggleStrike: currentEditor.can().chain().focus().toggleStrike().run(),
+      canToggleTaskList: currentEditor.can().chain().focus().toggleTaskList().run(),
+      canSetHorizontalRule: currentEditor.can().chain().focus().setHorizontalRule().run(),
+      currentLink: (currentEditor.getAttributes('link').href as string | undefined) ?? '',
+      currentStyle: getCurrentStyle(currentEditor),
+      isBlockquoteActive: currentEditor.isActive('blockquote'),
+      isBoldActive: currentEditor.isActive('bold'),
+      isBulletListActive: currentEditor.isActive('bulletList'),
+      isCodeActive: currentEditor.isActive('code'),
+      isCodeBlockActive: currentEditor.isActive('codeBlock'),
+      isEditable: currentEditor.isEditable,
+      isItalicActive: currentEditor.isActive('italic'),
+      isLinkActive: currentEditor.isActive('link'),
+      isOrderedListActive: currentEditor.isActive('orderedList'),
+      isStrikeActive: currentEditor.isActive('strike'),
+      isTableHeaderActive: currentEditor.isActive('tableHeader'),
+      isTaskListActive: currentEditor.isActive('taskList'),
+      canConvertCurrentListToTaskList: canConvertCurrentListToTaskList(currentEditor),
+      canConvertCurrentTaskListToBulletList: canConvertCurrentTaskListToList(currentEditor, 'bulletList'),
+      canConvertCurrentTaskListToOrderedList: canConvertCurrentTaskListToList(currentEditor, 'orderedList'),
+      canRedo: currentEditor.can().redo(),
+      canUndo: currentEditor.can().undo(),
+    }),
+  })
+  const {
+    canAddColumn,
+    canAddRow,
+    canConvertCurrentListToTaskList: canConvertListToTaskList,
+    canConvertCurrentTaskListToBulletList: canConvertTaskListToBulletList,
+    canConvertCurrentTaskListToOrderedList: canConvertTaskListToOrderedList,
+    canDeleteColumn,
+    canDeleteRow,
+    canDeleteTable,
+    canIndentListItem,
+    canOutdentListItem,
+    canRedo,
+    canSetHorizontalRule,
+    canToggleBlockquote,
+    canToggleBold,
+    canToggleBulletList,
+    canToggleCode,
+    canToggleCodeBlock,
+    canToggleHeaderRow,
+    canToggleItalic,
+    canToggleOrderedList,
+    canToggleStrike,
+    canToggleTaskList,
+    canUndo,
+    currentLink,
+    currentStyle,
+    isBlockquoteActive,
+    isBoldActive,
+    isBulletListActive,
+    isCodeActive,
+    isCodeBlockActive,
+    isEditable,
+    isItalicActive,
+    isLinkActive,
+    isOrderedListActive,
+    isStrikeActive,
+    isTableHeaderActive,
+    isTaskListActive,
+  } = toolbarState
+  const isEditingDisabled = isReadOnly || !isEditable
+
+  useEffect(() => {
+    setIsStyleMenuOpen(false)
+    setIsLinkPopoverOpen(false)
+    setIsTableMenuOpen(false)
+    setLinkValue('')
+  }, [activeTab.id, editor])
+
+  useEffect(() => {
+    if (!isStyleMenuOpen && !isLinkPopoverOpen && !isTableMenuOpen) return
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target
+      if (
+        target instanceof Node
+        && (
+          toolbarShellRef.current?.contains(target)
+          || (target instanceof Element && Boolean(target.closest('.editor-toolbar-popover')))
+        )
+      ) {
+        return
+      }
+      setIsStyleMenuOpen(false)
+      setIsLinkPopoverOpen(false)
+      setIsTableMenuOpen(false)
+    }
+    document.addEventListener('pointerdown', handlePointerDown)
+    return () => document.removeEventListener('pointerdown', handlePointerDown)
+  }, [isLinkPopoverOpen, isStyleMenuOpen, isTableMenuOpen])
+
+  const syncToolbarScrollToBulkActions = () => {
+    const toolbar = toolbarScrollRef.current
+    const bulkActions = bulkActionsRef.current
+
+    if (!toolbar || !bulkActions) {
+      return false
+    }
+
+    const overflowWidth = toolbar.scrollWidth - toolbar.clientWidth
+    if (overflowWidth <= 0) {
+      return false
+    }
+
+    const nextScrollLeft = Math.min(
+      overflowWidth,
+      Math.max(0, bulkActions.offsetLeft + bulkActions.offsetWidth - toolbar.clientWidth),
+    )
+
+    if (nextScrollLeft !== toolbar.scrollLeft) {
+      toolbar.scrollLeft = nextScrollLeft
+      return true
+    }
+
+    return false
+  }
+
+  useLayoutEffect(() => {
+    if (!suggestionActionCount) {
+      return
+    }
+
+    syncToolbarScrollToBulkActions()
+  }, [activeTab.id, panelSize, suggestionActionCount])
+
+  useEffect(() => {
+    if (!suggestionActionCount) {
+      return
+    }
+
+    const toolbar = toolbarScrollRef.current
+    const bulkActions = bulkActionsRef.current
+
+    if (!toolbar || !bulkActions || typeof ResizeObserver === 'undefined') {
+      return
+    }
+
+    const observer = new ResizeObserver(() => {
+      syncToolbarScrollToBulkActions()
+    })
+
+    observer.observe(toolbar)
+    observer.observe(bulkActions)
+
+    return () => observer.disconnect()
+  }, [panelSize, suggestionActionCount])
+
+  const openLinkPopover = () => {
+    if (isEditingDisabled) {
+      return
+    }
+    setLinkValue(currentLink)
+    setIsStyleMenuOpen(false)
+    setIsLinkPopoverOpen(true)
+  }
+
+  const applyStyle = (style: StyleOption) => {
+    if (isEditingDisabled) {
+      return
+    }
+    const chain = editor.chain().focus()
+    if (style === 'paragraph') chain.setParagraph().run()
+    if (style === 'heading-1') chain.setHeading({ level: 1 }).run()
+    if (style === 'heading-2') chain.setHeading({ level: 2 }).run()
+    if (style === 'heading-3') chain.setHeading({ level: 3 }).run()
+    setIsStyleMenuOpen(false)
+  }
+
+  const applyLink = () => {
+    if (isEditingDisabled) {
+      return
+    }
+    const nextUrl = linkValue.trim()
+    if (!nextUrl) {
+      editor.chain().focus().extendMarkRange('link').unsetLink().run()
+      setIsLinkPopoverOpen(false)
+      return
+    }
+    editor.chain().focus().extendMarkRange('link').setLink({ href: nextUrl }).run()
+    setIsLinkPopoverOpen(false)
+  }
+
+  const removeLink = () => {
+    if (isEditingDisabled) {
+      return
+    }
+    editor.chain().focus().extendMarkRange('link').unsetLink().run()
+    setIsLinkPopoverOpen(false)
+  }
+
+  const applyTableAction = (action: 'insert' | 'add-row' | 'delete-row' | 'add-column' | 'delete-column' | 'toggle-header-row' | 'delete-table') => {
+    if (isEditingDisabled) {
+      return
+    }
+
+    const chain = editor.chain().focus()
+    if (action === 'insert') chain.insertTable({ rows: 2, cols: 2, withHeaderRow: true }).run()
+    if (action === 'add-row') chain.addRowAfter().run()
+    if (action === 'delete-row') chain.deleteRow().run()
+    if (action === 'add-column') chain.addColumnAfter().run()
+    if (action === 'delete-column') chain.deleteColumn().run()
+    if (action === 'toggle-header-row') chain.toggleHeaderRow().run()
+    if (action === 'delete-table') chain.deleteTable().run()
+  }
+
+  return (
+    <div ref={toolbarShellRef} className="editor-toolbar-shell">
+      <div ref={toolbarScrollRef} className="editor-toolbar-scroll" role="toolbar" aria-label="Editor formatting toolbar">
+        <div className="editor-toolbar">
+          <div className="editor-toolbar-group" aria-label="History controls">
+            <ToolbarButton
+              label="Undo"
+              tooltip="Undo"
+              isDisabled={isEditingDisabled || !canUndo}
+              onClick={() => editor.chain().focus().undo().run()}
+            >
+              <UndoIcon />
+            </ToolbarButton>
+            <ToolbarButton
+              label="Redo"
+              tooltip="Redo"
+              isDisabled={isEditingDisabled || !canRedo}
+              onClick={() => editor.chain().focus().redo().run()}
+            >
+              <RedoIcon />
+            </ToolbarButton>
+          </div>
+          <div className="editor-toolbar-separator" aria-hidden="true" />
+          <div className="editor-toolbar-group editor-toolbar-group--menu" aria-label="Text style">
+            <button
+              ref={styleButtonRef}
+              type="button"
+              className={`editor-toolbar-button ${isStyleMenuOpen ? 'is-active' : ''}`}
+              aria-label="Text style"
+              aria-haspopup="menu"
+              aria-expanded={isStyleMenuOpen}
+              data-tooltip={`Text Style: ${styleLabels[currentStyle]}`}
+              disabled={isEditingDisabled}
+              onMouseDown={toolbarButtonMouseDown}
+              onClick={() => {
+                setIsLinkPopoverOpen(false)
+                setIsStyleMenuOpen((current) => !current)
+              }}
+            >
+              <TextStyleIcon />
+              <span className="editor-toolbar-style-indicator" aria-hidden="true">
+                {styleLabels[currentStyle]}
+              </span>
+            </button>
+          </div>
+          <div className="editor-toolbar-separator" aria-hidden="true" />
+          <div className="editor-toolbar-group editor-toolbar-group--menu" aria-label="Text formatting">
+            <ToolbarButton
+              label="Bold"
+              tooltip="Bold"
+              isActive={isBoldActive}
+              isDisabled={isEditingDisabled || !canToggleBold}
+              onClick={() => editor.chain().focus().toggleBold().run()}
+            >
+              <BoldIcon />
+            </ToolbarButton>
+            <ToolbarButton
+              label="Italic"
+              tooltip="Italic"
+              isActive={isItalicActive}
+              isDisabled={isEditingDisabled || !canToggleItalic}
+              onClick={() => editor.chain().focus().toggleItalic().run()}
+            >
+              <ItalicIcon />
+            </ToolbarButton>
+            {supportsStrike ? (
+              <ToolbarButton
+                label="Strikethrough"
+                tooltip="Strikethrough"
+                isActive={isStrikeActive}
+                isDisabled={isEditingDisabled || !canToggleStrike}
+                onClick={() => editor.chain().focus().toggleStrike().run()}
+              >
+                <StrikeIcon />
+              </ToolbarButton>
+            ) : null}
+            {supportsLink ? (
+              <ToolbarButton
+                ref={linkButtonRef}
+                label="Link"
+                tooltip="Edit Link"
+                isActive={isLinkActive || isLinkPopoverOpen}
+                isDisabled={isEditingDisabled}
+                onClick={openLinkPopover}
+              >
+                <LinkIcon />
+              </ToolbarButton>
+            ) : null}
+          </div>
+          <div className="editor-toolbar-separator" aria-hidden="true" />
+          <div className="editor-toolbar-group" aria-label="Lists">
+            <ToolbarButton
+              label="Bullet list"
+              tooltip="Bullet List"
+              isActive={isBulletListActive}
+              isDisabled={isEditingDisabled || !(canConvertTaskListToBulletList || canToggleBulletList)}
+              onClick={() => {
+                if (!convertCurrentTaskListToList(editor, 'bulletList')) {
+                  editor.chain().focus().toggleBulletList().run()
+                }
+              }}
+            >
+              <BulletListIcon />
+            </ToolbarButton>
+            <ToolbarButton
+              label="Ordered list"
+              tooltip="Ordered List"
+              isActive={isOrderedListActive}
+              isDisabled={isEditingDisabled || !(canConvertTaskListToOrderedList || canToggleOrderedList)}
+              onClick={() => {
+                if (!convertCurrentTaskListToList(editor, 'orderedList')) {
+                  editor.chain().focus().toggleOrderedList().run()
+                }
+              }}
+            >
+              <OrderedListIcon />
+            </ToolbarButton>
+            <ToolbarButton
+              label="Task list"
+              tooltip="Task List"
+              isActive={isTaskListActive}
+              isDisabled={isEditingDisabled || !(
+                canConvertListToTaskList
+                || canToggleTaskList
+              )}
+              onClick={() => {
+                if (!convertCurrentListToTaskList(editor)) {
+                  editor.chain().focus().toggleTaskList().run()
+                }
+              }}
+            >
+              <TaskListIcon />
+            </ToolbarButton>
+            <ToolbarButton
+              label="Indent list item"
+              tooltip="Indent List Item"
+              isDisabled={isEditingDisabled || !canIndentListItem}
+              onClick={() => indentCurrentListItem(editor)}
+            >
+              <IndentListItemIcon />
+            </ToolbarButton>
+            <ToolbarButton
+              label="Outdent list item"
+              tooltip="Outdent List Item"
+              isDisabled={isEditingDisabled || !canOutdentListItem}
+              onClick={() => outdentCurrentListItem(editor)}
+            >
+              <OutdentListItemIcon />
+            </ToolbarButton>
+          </div>
+          <div className="editor-toolbar-separator" aria-hidden="true" />
+          <div className="editor-toolbar-group" aria-label="Blocks">
+            <ToolbarButton
+              label="Blockquote"
+              tooltip="Blockquote"
+              isActive={isBlockquoteActive}
+              isDisabled={isEditingDisabled || !canToggleBlockquote}
+              onClick={() => editor.chain().focus().toggleBlockquote().run()}
+            >
+              <BlockquoteIcon />
+            </ToolbarButton>
+            <ToolbarButton
+              label="Inline code"
+              tooltip="Inline Code"
+              isActive={isCodeActive}
+              isDisabled={isEditingDisabled || !canToggleCode}
+              onClick={() => editor.chain().focus().toggleCode().run()}
+            >
+              <InlineCodeIcon />
+            </ToolbarButton>
+            <ToolbarButton
+              label="Code block"
+              tooltip="Code Block"
+              isActive={isCodeBlockActive}
+              isDisabled={isEditingDisabled || !canToggleCodeBlock}
+              onClick={() => editor.chain().focus().toggleCodeBlock().run()}
+            >
+              <CodeBlockIcon />
+            </ToolbarButton>
+            <ToolbarButton
+              label="Horizontal rule"
+              tooltip="Horizontal Rule"
+              isDisabled={isEditingDisabled || !canSetHorizontalRule}
+              onClick={() => editor.chain().focus().setHorizontalRule().run()}
+            >
+              <HorizontalRuleIcon />
+            </ToolbarButton>
+          </div>
+          <div className="editor-toolbar-separator" aria-hidden="true" />
+          <div className="editor-toolbar-group editor-toolbar-group--menu" aria-label="Table controls">
+            <button
+              ref={tableButtonRef}
+              type="button"
+              className={`editor-toolbar-button ${isTableMenuOpen ? 'is-active' : ''}`}
+              aria-label="Table options"
+              aria-haspopup="menu"
+              aria-expanded={isTableMenuOpen}
+              data-tooltip="Insert or edit table"
+              disabled={isEditingDisabled}
+              onMouseDown={toolbarButtonMouseDown}
+              onClick={() => {
+                setIsStyleMenuOpen(false)
+                setIsLinkPopoverOpen(false)
+                setIsTableMenuOpen((current) => !current)
+              }}
+            >
+              <TableIcon />
+            </button>
+          </div>
+          <div className="editor-toolbar-separator" aria-hidden="true" />
+          <div className="editor-toolbar-group" aria-label="AI features">
+            <AiFeaturesToggle isEnabled={isAiFeaturesEnabled} onToggle={onToggleAiFeatures} />
+          </div>
+          {!isReadOnly ? (
+            <>
+              <div className="editor-toolbar-separator" aria-hidden="true" />
+              <div className="editor-toolbar-group editor-save-status" aria-label="Save status">
+                <span role="status" aria-live="polite">
+                  {saveStatus === 'saving' ? 'Saving…' : saveStatus === 'error' ? 'Could not save' : 'Saved'}
+                </span>
+                {saveStatus === 'error' ? (
+                  <button type="button" onClick={() => void onRetrySave(activeTab.id)}>
+                    Retry
+                  </button>
+                ) : null}
+              </div>
+            </>
+          ) : null}
+          {suggestionActionCount > 0 ? (
+            <>
+              <div className="editor-toolbar-separator" aria-hidden="true" />
+              <div
+                ref={bulkActionsRef}
+                className="editor-toolbar-group editor-toolbar-group--bulk-actions"
+                aria-label="Suggestions"
+              >
+                <button
+                  type="button"
+                  className="editor-toolbar-action-button"
+                  aria-label="Accept all suggestions"
+                  disabled={isReadOnly}
+                  onClick={onAcceptAll}
+                >
+                  Accept All
+                </button>
+                <button
+                  type="button"
+                  className="editor-toolbar-action-button is-secondary"
+                  aria-label="Reject all suggestions"
+                  disabled={isReadOnly}
+                  onClick={onRejectAll}
+                >
+                  Reject All
+                </button>
+              </div>
+            </>
+          ) : null}
+        </div>
+      </div>
+      <FloatingPopover anchorRef={styleButtonRef} ariaLabel="Text style options" className="editor-toolbar-popover" open={isStyleMenuOpen} role="menu">
+              <button type="button" role="menuitemradio" aria-checked={currentStyle === 'paragraph'} onMouseDown={toolbarButtonMouseDown} onClick={() => applyStyle('paragraph')}>
+                Normal Text
+              </button>
+              <button type="button" role="menuitemradio" aria-checked={currentStyle === 'heading-1'} onMouseDown={toolbarButtonMouseDown} onClick={() => applyStyle('heading-1')}>
+                Heading 1
+              </button>
+              <button type="button" role="menuitemradio" aria-checked={currentStyle === 'heading-2'} onMouseDown={toolbarButtonMouseDown} onClick={() => applyStyle('heading-2')}>
+                Heading 2
+              </button>
+              <button type="button" role="menuitemradio" aria-checked={currentStyle === 'heading-3'} onMouseDown={toolbarButtonMouseDown} onClick={() => applyStyle('heading-3')}>
+                Heading 3
+              </button>
+      </FloatingPopover>
+      <FloatingPopover anchorRef={linkButtonRef} ariaLabel="Edit link" className="editor-toolbar-popover editor-toolbar-popover--link" open={isLinkPopoverOpen} role="dialog">
+              <label className="editor-link-field">
+                <span>URL</span>
+                <input
+                  type="url"
+                  value={linkValue}
+                  placeholder="https://example.com"
+                  onChange={(event) => setLinkValue(event.target.value)}
+                />
+              </label>
+              <div className="editor-link-actions">
+                <button type="button" onClick={applyLink}>
+                  OK
+                </button>
+                <button type="button" className="is-secondary" onClick={() => setIsLinkPopoverOpen(false)}>
+                  Cancel
+                </button>
+                {isLinkActive || currentLink ? (
+                  <button type="button" className="is-secondary" onClick={removeLink}>
+                    Remove
+                  </button>
+                ) : null}
+              </div>
+      </FloatingPopover>
+      <FloatingPopover anchorRef={tableButtonRef} ariaLabel="Table options" className="editor-toolbar-popover editor-toolbar-popover--table" open={isTableMenuOpen} role="menu">
+              <button type="button" role="menuitem" onMouseDown={toolbarButtonMouseDown} onClick={() => applyTableAction('insert')}>
+                Insert table
+              </button>
+              <button type="button" role="menuitem" disabled={!canAddRow} onMouseDown={toolbarButtonMouseDown} onClick={() => applyTableAction('add-row')}>
+                Add row
+              </button>
+              <button type="button" role="menuitem" disabled={!canDeleteRow} onMouseDown={toolbarButtonMouseDown} onClick={() => applyTableAction('delete-row')}>
+                Remove row
+              </button>
+              <button type="button" role="menuitem" disabled={!canAddColumn} onMouseDown={toolbarButtonMouseDown} onClick={() => applyTableAction('add-column')}>
+                Add column
+              </button>
+              <button type="button" role="menuitem" disabled={!canDeleteColumn} onMouseDown={toolbarButtonMouseDown} onClick={() => applyTableAction('delete-column')}>
+                Remove column
+              </button>
+              <button type="button" role="menuitemcheckbox" aria-checked={isTableHeaderActive} disabled={!canToggleHeaderRow} onMouseDown={toolbarButtonMouseDown} onClick={() => applyTableAction('toggle-header-row')}>
+                Toggle header row
+              </button>
+              <button type="button" role="menuitem" disabled={!canDeleteTable} onMouseDown={toolbarButtonMouseDown} onClick={() => applyTableAction('delete-table')}>
+                Delete table
+              </button>
+      </FloatingPopover>
+    </div>
+  )
+}
+
+const applySuggestionChanges = (
+  editor: Editor,
+  suggestions: Suggestion[],
+): { appliedIds: string[]; droppedIds: string[]; warning: string | null } => {
+  const editorRoot = editor.view.dom
+  const liveRanges = getSuggestionRanges(editor.state)
+  const resolvedFromRanges = suggestions.flatMap((suggestion) => {
+    const range = liveRanges[suggestion.id]
+    if (!range) return []
+    return [{ suggestion, from: range.from, to: range.to }]
+  })
+  const unresolvedSuggestions = suggestions.filter((suggestion) => !liveRanges[suggestion.id])
+  const fallback = unresolvedSuggestions.length
+    ? resolveSuggestions(editor.state.doc, unresolvedSuggestions, {
+        occupiedRanges: resolvedFromRanges.map(({ from, to }) => ({ from, to })),
+      })
+    : { resolved: [], drops: { ids: [], missing: 0, ambiguous: 0 } }
+  const resolved = [...resolvedFromRanges, ...fallback.resolved]
+  const drops = fallback.drops
+  const transaction = editor.state.tr
+
+  const replaceWithSuggestionContent = (replacement: string, from: number, to: number) => {
+    const parsed = editor.markdown?.parse(replacement)
+    if (!parsed) {
+      transaction.insertText(replacement, from, to)
+      return
+    }
+
+    const parsedDocument = editor.schema.nodeFromJSON(parsed)
+    const isInlineParagraph =
+      parsedDocument.childCount === 1 && parsedDocument.firstChild?.type.name === 'paragraph'
+
+    if (isInlineParagraph) {
+      transaction.replaceWith(from, to, parsedDocument.firstChild!.content)
+      return
+    }
+
+    const $from = transaction.doc.resolve(from)
+    const $to = transaction.doc.resolve(to)
+    const replacesWholeTextblocks =
+      $from.parent.isTextblock &&
+      $from.parentOffset === 0 &&
+      $to.parent.isTextblock &&
+      $to.parentOffset === $to.parent.content.size
+
+    if (replacesWholeTextblocks) {
+      transaction.replaceWith(from - 1, to + 1, parsedDocument.content)
+      return
+    }
+
+    transaction.insertText(replacement, from, to)
+  }
+
+  resolved
+    .slice()
+    .sort((left, right) => right.from - left.from)
+    .forEach(({ suggestion, from, to }) => {
+      const liveReplacement = editorRoot.querySelector<HTMLTextAreaElement>(
+        `.suggestion-insert[data-suggestion-id="${CSS.escape(suggestion.id)}"]`,
+      )
+      replaceWithSuggestionContent(liveReplacement?.value ?? suggestion.textReplacement, from, to)
+    })
+
+  if (transaction.docChanged) {
+    editor.view.dispatch(transaction)
+  }
+
+  return {
+    appliedIds: resolved.map(({ suggestion }) => suggestion.id),
+    droppedIds: drops.ids,
+    warning: buildWarningMessage(drops),
+  }
+}
+
+// Tiptap's Markdown list parser can emit a heading as the first child of a
+// list item (for example, from `- # Heading`). Its ListItem schema requires a
+// paragraph before other block nodes, so make that implicit paragraph explicit
+// before ProseMirror validates the document.
+const MarkdownListItem = ListItem.extend({
+  parseMarkdown: (token, helpers) => {
+    const parsed = ListItem.config.parseMarkdown?.(token, helpers)
+    if (!parsed || Array.isArray(parsed) || !('type' in parsed) || parsed.type !== 'listItem') {
+      return parsed ?? []
+    }
+
+    const content: JSONContent[] = [...(parsed.content ?? [])]
+    if (content[0]?.type !== 'paragraph') {
+      content.unshift({ type: 'paragraph', content: [] })
+    }
+
+    return { ...parsed, content }
+  },
+})
+
+const adjacentListTypes = new Set(['bulletList', 'orderedList', 'taskList'])
+
+const joinAdjacentLists = Extension.create({
+  name: 'joinAdjacentLists',
+  addProseMirrorPlugins() {
+    return [new Plugin({
+      appendTransaction(transactions, _oldState, newState) {
+        if (!transactions.some((transaction) => transaction.docChanged)) return null
+
+        const boundaries: number[] = []
+        const visit = (parent: ProseMirrorNode, contentStart: number) => {
+          let previous: ProseMirrorNode | null = null
+          parent.forEach((child, offset) => {
+            const boundary = contentStart + offset
+            if (previous && adjacentListTypes.has(child.type.name) && previous.sameMarkup(child)
+              && canJoin(newState.doc, boundary)) {
+              boundaries.push(boundary)
+            }
+            visit(child, boundary + 1)
+            previous = child
+          })
+        }
+        visit(newState.doc, 0)
+        if (boundaries.length === 0) return null
+
+        const transaction = newState.tr
+        for (const boundary of boundaries.reverse()) {
+          if (canJoin(transaction.doc, boundary)) transaction.join(boundary)
+        }
+        return transaction
+      },
+    })]
+  },
+})
+
+const TabEditor = ({
+  tab,
+  isActive,
+  isReadOnly,
+  isAiFeaturesEnabled,
+  isAssistantAvailable,
+  modelOptions,
+  selectedModelId,
+  missingApiKeyMessage,
+  onContentChange,
+  onRunAiBubbleCommand,
+  bubbleCommands = AI_BUBBLE_MENU_COMMANDS,
+  chatBubbleActions = [],
+  onSendBubbleActionToChat,
+  onAddSelectionToChat,
+  sendSelectionsImmediately = false,
+  onSelectModel,
+  onOpenSettings,
+  onEditorMount,
+}: TabEditorProps) => {
+  const isActiveRef = useRef(isActive)
+  const editorRef = useRef<Editor | null>(null)
+  const correctShortcutRef = useRef<(() => void) | null>(null)
+  const surfaceRef = useRef<HTMLDivElement | null>(null)
+  const suggestionCardRef = useRef<HTMLDivElement | null>(null)
+  const isEditingActiveSuggestionRef = useRef(false)
+  const lastEmittedContentRef = useRef(tab.content)
+  const activeSuggestionIdRef = useRef<string | null>(null)
+  const lockedRangesRef = useRef<LockedRange[]>([])
+  const nextLockedRangeIdRef = useRef(0)
+  const requestAbortControllersRef = useRef(new Map<string, AbortController>())
+  const requestDismissTimersRef = useRef(new Map<string, number>())
+  const collapsedBeforeNarrowRef = useRef(true)
+  const wasNarrowRef = useRef(false)
+  const [activeSuggestionId, setActiveSuggestionId] = useState<string | null>(null)
+  const [suggestionCardPosition, setSuggestionCardPosition] = useState<SuggestionCardPlacement | null>(null)
+  const [reviewFocusRequest, setReviewFocusRequest] = useState(0)
+  const [wordCount, setWordCount] = useState(0)
+  const [lockedRanges, setLockedRanges] = useState<BubbleRewriteRequestStatus[]>([])
+  const [requestStatusPositions, setRequestStatusPositions] = useState<Record<string, BubbleRewriteStatusPosition>>({})
+  const [bubbleMenuSelection, setBubbleMenuSelection] = useState({ from: 0, to: 0 })
+  const [chapterNavigationItems, setChapterNavigationItems] = useState<TableOfContentData>([])
+  const [isChapterNavigationCollapsed, setIsChapterNavigationCollapsed] = useState(true)
+  const [isChapterNavigationNarrow, setIsChapterNavigationNarrow] = useState(false)
+  const suggestionState = useSyncExternalStore(suggestionStore.subscribe, suggestionStore.getState)
+  const suggestions = getSuggestionsForTab(suggestionState, tab, { isActive })
+  const activeSuggestion = activeSuggestionId
+    ? suggestions.find((suggestion) => suggestion.id === activeSuggestionId) ?? null
+    : null
+  const runningLockedRanges = lockedRanges.filter((range) => range.status === 'running')
+  const isAtBubbleRewriteCapacity = (
+    runningLockedRanges.length >= MAX_RUNNING_BUBBLE_REWRITE_REQUESTS
+  )
+  lockedRangesRef.current = runningLockedRanges
+  const handleChapterNavigationUpdate = useCallback((items: TableOfContentData) => {
+    setChapterNavigationItems(items.filter((item) => item.originalLevel >= 1 && item.originalLevel <= 3))
+  }, [])
+  const extensions = useMemo(
+    () => [
+      StarterKit.configure({
+        listItem: false,
+        link: {
+          openOnClick: false,
+          autolink: true,
+          defaultProtocol: 'https',
+        },
+      }),
+      MarkdownListItem,
+      joinAdjacentLists,
+      TaskList,
+      TaskItem.configure({
+        nested: true,
+        a11y: {
+          checkboxLabel: (node) => node.textContent || 'Empty task item',
+        },
+      }),
+      Table.configure({
+        resizable: false,
+      }),
+      TableRow,
+      TableHeader,
+      TableCell,
+      TableOfContents.configure({
+        anchorTypes: ['heading'],
+        onUpdate: handleChapterNavigationUpdate,
+        scrollParent: () => surfaceRef.current ?? window,
+      }),
+      Markdown,
+      Placeholder.configure({
+        placeholder: 'Write something...',
+        emptyEditorClass: 'is-editor-empty',
+      }),
+      CharacterCount.configure({
+        wordCounter: (text) => text.split(/\s+/).filter(Boolean).length,
+      }),
+      passiveSelectionExtension.configure({
+        isEnabled: () => isActiveRef.current,
+      }),
+      lockedRangeDecorationsExtension.configure({
+        getLockedRanges: () => lockedRangesRef.current,
+      }),
+      suggestionDecorationsExtension.configure({
+        isEnabled: () => isActiveRef.current,
+        getActiveSuggestionId: () => activeSuggestionIdRef.current,
+        getSuggestions: () => getSuggestionsForTab(suggestionStore.getState(), tab, { isActive: isActiveRef.current }),
+      }),
+    ],
+    [handleChapterNavigationUpdate, tab.id, tab.name],
+  )
+  const editor = useEditor(
+    {
+      shouldRerenderOnTransaction: false,
+      extensions,
+      content: tab.content,
+      contentType: 'markdown',
+      editorProps: {
+        attributes: {
+          'aria-label': `Editor for ${tab.name}`,
+          role: 'textbox',
+          spellcheck: 'true',
+        },
+        handleKeyDown: (view, event) => {
+          if (
+            event.key === 'Enter'
+            && event.shiftKey
+            && (event.ctrlKey || event.metaKey)
+            && !event.altKey
+            && view.hasFocus()
+          ) {
+            correctShortcutRef.current?.()
+            return true
+          }
+
+          // Let the table extension own Tab within a cell so it can navigate
+          // between cells (and add a row after the final cell).
+          if (event.key === 'Tab' && selectionHasAncestorNode(view.state, 'table')) {
+            return false
+          }
+
+          if (
+            event.key === 'Tab'
+            && !selectionHasAncestorNode(view.state, 'listItem')
+            && !selectionHasAncestorNode(view.state, 'taskItem')
+          ) {
+            if (!event.shiftKey && selectionHasAncestorNode(view.state, 'paragraph')) {
+              return editorRef.current?.commands.toggleBulletList() ?? false
+            }
+
+            return true
+          }
+
+          return false
+        },
+      },
+    },
+    [tab.id],
+  )
+
+  useEffect(() => {
+    isActiveRef.current = isActive
+  }, [isActive])
+
+  useLayoutEffect(() => {
+    const surface = surfaceRef.current
+    if (!surface) return undefined
+
+    const updateNarrowState = () => {
+      const nextIsNarrow = surface.clientWidth > 0 && surface.clientWidth < CHAPTER_NAVIGATION_MIN_EDITOR_WIDTH
+      if (nextIsNarrow === wasNarrowRef.current) {
+        setIsChapterNavigationNarrow(nextIsNarrow)
+        return
+      }
+
+      if (nextIsNarrow) {
+        collapsedBeforeNarrowRef.current = isChapterNavigationCollapsed
+        setIsChapterNavigationCollapsed(true)
+      } else {
+        setIsChapterNavigationCollapsed(collapsedBeforeNarrowRef.current)
+      }
+
+      wasNarrowRef.current = nextIsNarrow
+      setIsChapterNavigationNarrow(nextIsNarrow)
+    }
+
+    updateNarrowState()
+    const resizeObserver = new ResizeObserver(updateNarrowState)
+    resizeObserver.observe(surface)
+    window.addEventListener('resize', updateNarrowState)
+    return () => {
+      resizeObserver.disconnect()
+      window.removeEventListener('resize', updateNarrowState)
+    }
+  }, [isChapterNavigationCollapsed])
+
+  useEffect(() => {
+    if (!isChapterNavigationNarrow || isChapterNavigationCollapsed) return undefined
+
+    const closeOverlayOnEscape = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setIsChapterNavigationCollapsed(true)
+      }
+    }
+
+    document.addEventListener('keydown', closeOverlayOnEscape)
+    return () => document.removeEventListener('keydown', closeOverlayOnEscape)
+  }, [isChapterNavigationCollapsed, isChapterNavigationNarrow])
+
+  useEffect(() => {
+    editorRef.current = editor ?? null
+  }, [editor])
+
+  useEffect(() => {
+    onEditorMount(tab.id, editor ?? null)
+    return () => {
+      onEditorMount(tab.id, null)
+    }
+  }, [editor, onEditorMount, tab.id])
+
+  useEffect(() => () => {
+    requestAbortControllersRef.current.forEach((controller) => controller.abort())
+    requestAbortControllersRef.current.clear()
+    requestDismissTimersRef.current.forEach((timer) => window.clearTimeout(timer))
+    requestDismissTimersRef.current.clear()
+  }, [])
+
+  useEffect(() => {
+    if (editor) {
+      editor.setEditable(isActive && !isReadOnly)
+    }
+  }, [editor, isActive, isReadOnly])
+
+  useEffect(() => {
+    if (!editor) return undefined
+
+    const syncWordCount = () => {
+      if (editor.isDestroyed) return
+
+      const countWords = editor.storage.characterCount?.words
+      if (!countWords) return
+
+      const nextWordCount = countWords()
+      setWordCount((current) => current === nextWordCount ? current : nextWordCount)
+    }
+
+    syncWordCount()
+    editor.on('transaction', syncWordCount)
+    return () => {
+      editor.off('transaction', syncWordCount)
+    }
+  }, [editor])
+
+  useEffect(() => {
+    if (!isActive || !suggestionState.suggestions.length) return
+    if (suggestionState.activeBatchDocumentId || suggestionState.activeBatchDocumentName) return
+    suggestionStore.assignActiveBatchDocument({
+      documentId: tab.id,
+      documentName: tab.name,
+    })
+  }, [
+    isActive,
+    suggestionState.activeBatchDocumentId,
+    suggestionState.activeBatchDocumentName,
+    suggestionState.suggestions.length,
+    tab.id,
+    tab.name,
+  ])
+
+  useEffect(() => {
+    if (!editor) return
+    refreshSuggestionDecorations(editor.state, editor.view.dispatch)
+  }, [editor, isActive])
+
+  useEffect(() => {
+    if (!editor) return
+    refreshLockedRangeDecorations(editor.state, editor.view.dispatch)
+  }, [editor, lockedRanges])
+
+  useEffect(() => {
+    if (!editor) return undefined
+
+    const syncRunningRangePositions = () => {
+      const currentRangesById = new Map(getLockedRanges(editor.state).map((range) => [range.id, range]))
+      setLockedRanges((current) => {
+        let changed = false
+        const next = current.map((request) => {
+          const mappedRange = request.status === 'running' ? currentRangesById.get(request.id) : undefined
+          if (!mappedRange || (mappedRange.from === request.from && mappedRange.to === request.to)) {
+            return request
+          }
+          changed = true
+          return { ...request, from: mappedRange.from, to: mappedRange.to }
+        })
+        return changed ? next : current
+      })
+    }
+
+    editor.on('transaction', syncRunningRangePositions)
+    return () => {
+      editor.off('transaction', syncRunningRangePositions)
+    }
+  }, [editor])
+
+  useLayoutEffect(() => {
+    if (!editor || !lockedRanges.length) {
+      setRequestStatusPositions({})
+      return undefined
+    }
+
+    const surface = surfaceRef.current
+    if (!surface) return undefined
+
+    const updatePositions = () => {
+      const surfaceRect = surface.getBoundingClientRect()
+      const nextPositions = Object.fromEntries(lockedRanges.flatMap((range) => {
+        try {
+          const rangeStart = editor.view.coordsAtPos(range.from)
+          const preferredLeft = rangeStart.left - surfaceRect.left + surface.scrollLeft - 34
+          const useLeftGutter = preferredLeft >= 8
+          return [[range.id, {
+            top: rangeStart.top - surfaceRect.top + surface.scrollTop - 2,
+            left: useLeftGutter
+              ? preferredLeft
+              : rangeStart.right - surfaceRect.left + surface.scrollLeft + 8,
+            calloutSide: useLeftGutter ? 'left' : 'right',
+          } satisfies BubbleRewriteStatusPosition]]
+        } catch {
+          return []
+        }
+      }))
+      setRequestStatusPositions(nextPositions)
+    }
+
+    updatePositions()
+    const resizeObserver = new ResizeObserver(updatePositions)
+    resizeObserver.observe(surface)
+    surface.addEventListener('scroll', updatePositions, { passive: true })
+    window.addEventListener('resize', updatePositions)
+    return () => {
+      resizeObserver.disconnect()
+      surface.removeEventListener('scroll', updatePositions)
+      window.removeEventListener('resize', updatePositions)
+    }
+  }, [editor, lockedRanges, tab.content])
+
+  useEffect(() => () => {
+    requestAbortControllersRef.current.forEach((controller) => controller.abort())
+    requestDismissTimersRef.current.forEach((timer) => window.clearTimeout(timer))
+  }, [])
+
+  useEffect(() => {
+    if (!editor) return
+    const current = editor.getMarkdown?.() ?? ''
+    if (tab.content === lastEmittedContentRef.current) {
+      refreshSuggestionDecorations(editor.state, editor.view.dispatch)
+      return
+    }
+    if (current !== tab.content) {
+      editor
+        .chain()
+        .setMeta('addToHistory', false)
+        .setMeta(SKIP_SUGGESTION_TEXT_SYNC_META, true)
+        .setContent(tab.content, { emitUpdate: false, contentType: 'markdown' })
+        .run()
+      lastEmittedContentRef.current = tab.content
+      refreshSuggestionDecorations(editor.state, editor.view.dispatch, { reanchor: true })
+    }
+  }, [editor, tab.content])
+
+  useEffect(() => {
+    if (editor && isActive && !isReadOnly) {
+      // Tiptap can normalize the loaded Markdown while it creates or reactivates
+      // an editor. That is editor setup, not a user edit, so establish the
+      // editor's current serialization as the baseline before subscribing.
+      lastEmittedContentRef.current = editor.getMarkdown()
+      const handler = () => {
+        const nextContent = editor.getMarkdown()
+        if (nextContent === lastEmittedContentRef.current) {
+          return
+        }
+        lastEmittedContentRef.current = nextContent
+        onContentChange(tab.id, nextContent)
+      }
+      editor.on('update', handler)
+      return () => {
+        editor.off('update', handler)
+      }
+    }
+    return undefined
+  }, [editor, isActive, isReadOnly, onContentChange, tab.id])
+
+  useEffect(() => {
+    if (editor && isActive) {
+      const handler = () => {
+        const { from, to } = editor.state.selection
+        setBubbleMenuSelection((current) => (
+          current.from === from && current.to === to ? current : { from, to }
+        ))
+      }
+      editor.on('selectionUpdate', handler)
+      return () => {
+        editor.off('selectionUpdate', handler)
+      }
+    }
+    return undefined
+  }, [editor, isActive])
+
+  useEffect(() => {
+    if (!editor || !isActive) return undefined
+
+    const refresh = () => {
+      refreshPassiveSelectionDecorations(editor.state, editor.view.dispatch)
+    }
+
+    refresh()
+    editor.on('selectionUpdate', refresh)
+    editor.on('focus', refresh)
+    editor.on('blur', refresh)
+    return () => {
+      editor.off('selectionUpdate', refresh)
+      editor.off('focus', refresh)
+      editor.off('blur', refresh)
+    }
+  }, [editor, isActive])
+
+  useEffect(() => {
+    if (!editor || !isActive || isReadOnly || !isEditorEmpty(editor)) return undefined
+
+    const focusEmptyEditor = () => {
+      if (editor.isDestroyed || !isActiveRef.current || !isEditorEmpty(editor)) return
+      editor.commands.focus('start')
+    }
+
+    const timeoutId = window.setTimeout(focusEmptyEditor, 0)
+    return () => {
+      window.clearTimeout(timeoutId)
+    }
+  }, [editor, isActive, isReadOnly, tab.id, tab.content])
+
+  useEffect(() => {
+    activeSuggestionIdRef.current = activeSuggestionId
+  }, [activeSuggestionId])
+
+  useEffect(() => {
+    if (activeSuggestionId && !activeSuggestion) {
+      setActiveSuggestionId(null)
+      setSuggestionCardPosition(null)
+    }
+  }, [activeSuggestion, activeSuggestionId])
+
+  useEffect(() => {
+    if (!editor) return
+    refreshSuggestionDecorations(editor.state, editor.view.dispatch)
+  }, [editor, activeSuggestionId])
+
+  useLayoutEffect(() => {
+    if (!activeSuggestion || !reviewFocusRequest) return
+    suggestionCardRef.current?.focus()
+  }, [activeSuggestion, reviewFocusRequest])
+
+  useLayoutEffect(() => {
+    if (!activeSuggestionId || !activeSuggestion) {
+      if (suggestionCardPosition !== null) {
+        setSuggestionCardPosition(null)
+      }
+      return undefined
+    }
+
+    const surface = surfaceRef.current
+    const suggestionCard = suggestionCardRef.current
+    if (!surface || !suggestionCard) return undefined
+
+    const syncHoverPosition = () => {
+      const suggestionNodes = findSuggestionNodes(surface, activeSuggestionId)
+      const anchorRect = getCombinedRect(suggestionNodes)
+      if (!anchorRect) {
+        setSuggestionCardPosition(null)
+        return
+      }
+
+      const nextPosition = getSuggestionCardPlacement({
+        anchorRect,
+        surfaceRect: surface.getBoundingClientRect(),
+        cardSize: {
+          width: suggestionCard.getBoundingClientRect().width,
+          height: suggestionCard.getBoundingClientRect().height,
+        },
+        scroll: {
+          top: surface.scrollTop,
+          left: surface.scrollLeft,
+        },
+        viewport: {
+          width: surface.clientWidth,
+          height: surface.clientHeight,
+        },
+      })
+
+      setSuggestionCardPosition((current) => {
+        if (
+          current &&
+          current.top === nextPosition.top &&
+          current.left === nextPosition.left &&
+          current.placement === nextPosition.placement
+        ) {
+          return current
+        }
+        return nextPosition
+      })
+    }
+
+    syncHoverPosition()
+
+    const resizeObserver = new ResizeObserver(syncHoverPosition)
+    resizeObserver.observe(surface)
+    resizeObserver.observe(suggestionCard)
+
+    findSuggestionNodes(surface, activeSuggestionId).forEach((node) => resizeObserver.observe(node))
+
+    surface.addEventListener('scroll', syncHoverPosition, { passive: true })
+    window.addEventListener('resize', syncHoverPosition)
+    return () => {
+      resizeObserver.disconnect()
+      surface.removeEventListener('scroll', syncHoverPosition)
+      window.removeEventListener('resize', syncHoverPosition)
+    }
+  }, [suggestionCardPosition, activeSuggestion, activeSuggestionId, suggestions, tab.content])
+
+  const shouldShowAiBubbleMenu = useCallback(({ state }: { state: EditorState }) => (
+    isActive
+    && !isReadOnly
+    && Boolean(editor?.isEditable)
+    // Node selections (notably a horizontal rule selected for deletion) are
+    // document-structure operations, never text a writer can rewrite.
+    && hasAiBubbleMenuTextSelection(state)
+    && ![...getLockedRanges(state), ...Object.values(getSuggestionRanges(state))]
+      .some((range) => state.selection.from < range.to && state.selection.to > range.from)
+  ), [editor, isActive, isReadOnly, lockedRanges, suggestionState.suggestions])
+
+  useLayoutEffect(() => {
+    correctShortcutRef.current = editor
+      ? () => handleAiBubbleCommand(AI_BUBBLE_MENU_COMMANDS[0])
+      : null
+  })
+
+  if (!editor) {
+    return null
+  }
+
+  const readingTimeMinutes = wordCount === 0 ? 0 : Math.ceil(wordCount / 200)
+
+  const setWarningFromResult = (warning: string | null) => {
+    if (warning) suggestionStore.setWarning(warning)
+    else suggestionStore.clearWarning()
+  }
+
+  const getSuggestionsInDocumentOrder = () => {
+    const ranges = getSuggestionRanges(editor.state)
+    return suggestions
+      .filter((suggestion) => ranges[suggestion.id])
+      .sort((left, right) => ranges[left.id].from - ranges[right.id].from)
+  }
+
+  const activateSuggestion = (suggestionId: string, options?: { scrollIntoView?: boolean }) => {
+    const range = getSuggestionRanges(editor.state)[suggestionId]
+    if (!range) return
+
+    setActiveSuggestionId(suggestionId)
+    setReviewFocusRequest((request) => request + 1)
+    if (options?.scrollIntoView) {
+      editor.chain().setTextSelection({ from: range.from, to: range.to }).scrollIntoView().run()
+    }
+  }
+
+  const closeSuggestionCard = () => {
+    setActiveSuggestionId(null)
+    setSuggestionCardPosition(null)
+  }
+
+  const getRemainingSuggestionIdAfter = (suggestionId: string) => {
+    const inOrder = getSuggestionsInDocumentOrder()
+    const index = inOrder.findIndex((suggestion) => suggestion.id === suggestionId)
+    const remaining = inOrder.filter((suggestion) => suggestion.id !== suggestionId)
+    return (remaining[index] ?? remaining[index - 1])?.id ?? null
+  }
+
+  const continueReviewWith = (suggestionId: string | null) => {
+    if (suggestionId) {
+      activateSuggestion(suggestionId, { scrollIntoView: true })
+    } else {
+      closeSuggestionCard()
+    }
+  }
+
+  const navigateSuggestion = (direction: -1 | 1) => {
+    if (!activeSuggestion) return
+
+    const inOrder = getSuggestionsInDocumentOrder()
+    const index = inOrder.findIndex((suggestion) => suggestion.id === activeSuggestion.id)
+    const next = inOrder[index + direction]
+    if (next) activateSuggestion(next.id, { scrollIntoView: true })
+  }
+
+  const handleAccept = (suggestion: Suggestion) => {
+    if (isReadOnly) {
+      return
+    }
+    const nextSuggestionId = getRemainingSuggestionIdAfter(suggestion.id)
+    const result = applySuggestionChanges(editor, [suggestion])
+    suggestionStore.removeSuggestions(result.appliedIds)
+    suggestionStore.discardSuggestions(result.droppedIds)
+    setWarningFromResult(result.warning)
+    continueReviewWith(nextSuggestionId)
+  }
+
+  const handleReject = (suggestion: Suggestion) => {
+    if (isReadOnly) {
+      return
+    }
+    const nextSuggestionId = getRemainingSuggestionIdAfter(suggestion.id)
+    suggestionStore.removeSuggestions([suggestion.id])
+    suggestionStore.clearWarning()
+    continueReviewWith(nextSuggestionId)
+  }
+
+  const activateSuggestionForNode = (suggestionNode: HTMLElement | null) => {
+    if (!suggestionNode) return
+    const suggestionId = suggestionNode.dataset.suggestionId
+    if (!suggestionId) return
+    activateSuggestion(suggestionId)
+  }
+
+  const handleFocusCapture = (event: FocusEvent<HTMLDivElement>) => {
+    if (suggestionCardRef.current?.contains(event.target as Node)) return
+    closeSuggestionCard()
+  }
+
+  const handleClickCapture = (event: MouseEvent<HTMLDivElement>) => {
+    const linkTarget = getLinkTarget(event.target)
+    if (linkTarget && event.button === 0) {
+      const appDeeplinkHash = getAppDeeplinkHash(
+        linkTarget.getAttribute('href') ?? linkTarget.href,
+      )
+
+      if (appDeeplinkHash) {
+        event.preventDefault()
+        window.location.hash = appDeeplinkHash
+        return
+      }
+
+      if (isModifierOpenClick(event)) {
+        event.preventDefault()
+        window.open(linkTarget.href, '_blank', 'noopener,noreferrer')
+        return
+      }
+    }
+
+    if (isEditingActiveSuggestionRef.current) {
+      isEditingActiveSuggestionRef.current = false
+      closeSuggestionCard()
+      return
+    }
+
+    const interaction = getSuggestionCardInteraction(event.target, surfaceRef.current, suggestionCardRef.current)
+    if (interaction.type === 'show') {
+      activateSuggestionForNode(interaction.suggestionNode)
+      return
+    }
+    if (interaction.type === 'dismiss') {
+      closeSuggestionCard()
+    }
+  }
+
+  const handleBlankEditorAreaMouseDown = (event: MouseEvent<HTMLDivElement>) => {
+    if (event.button !== 0 || event.defaultPrevented) {
+      return
+    }
+
+    const target = event.target instanceof HTMLElement ? event.target : null
+    if (target?.closest('.ProseMirror, .suggestion-hover-card, .suggestion-insert')) {
+      return
+    }
+
+    event.preventDefault()
+    editor.commands.focus(getBlankEditorAreaFocusPosition(editor, event), { scrollIntoView: false })
+  }
+
+  const handleSuggestionCardKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (!activeSuggestion) return
+
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      closeSuggestionCard()
+      return
+    }
+
+    if (event.shiftKey && ['ArrowLeft', 'ArrowUp', 'ArrowRight', 'ArrowDown'].includes(event.key)) {
+      event.preventDefault()
+      const direction = event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 1
+      navigateSuggestion(direction)
+      return
+    }
+
+    if (isReadOnly) return
+    if (event.key.toLowerCase() === 'a') {
+      event.preventDefault()
+      handleAccept(activeSuggestion)
+    } else if (event.key.toLowerCase() === 'r') {
+      event.preventDefault()
+      handleReject(activeSuggestion)
+    }
+  }
+
+  function handleAiBubbleCommand(command: AiBubbleMenuCommand) {
+    if (
+      !editor
+      || !isAiFeaturesEnabled
+      || !isAssistantAvailable
+      || !onRunAiBubbleCommand
+      || !shouldShowAiBubbleMenu({ state: editor.state })
+      || requestAbortControllersRef.current.size >= MAX_RUNNING_BUBBLE_REWRITE_REQUESTS
+    ) {
+      return
+    }
+
+    const { from, to } = editor.state.selection
+    const selectedText = from !== to ? editor.state.doc.textBetween(from, to, '\n') : ''
+    if (!selectedText.trim()) {
+      return
+    }
+    const id = `bubble-lock-${nextLockedRangeIdRef.current++}`
+    const selection: BubbleRewriteSelection = {
+      id,
+      from,
+      to,
+      documentId: tab.id,
+      documentName: tab.name,
+      selectedText,
+    }
+    const abortController = new AbortController()
+    setBubbleMenuSelection({ from, to })
+    requestAbortControllersRef.current.set(id, abortController)
+    setLockedRanges((current) => [...current, { ...selection, status: 'running' }])
+    void Promise.resolve(onRunAiBubbleCommand(command, selection, abortController.signal))
+      .then(() => {
+        if (abortController.signal.aborted) return
+        requestAbortControllersRef.current.delete(id)
+        setLockedRanges((current) => current.map((range) => (
+          range.id === id ? { ...range, status: 'succeeded' } : range
+        )))
+        requestDismissTimersRef.current.set(id, window.setTimeout(() => {
+          setLockedRanges((current) => current.filter((range) => range.id !== id))
+          requestDismissTimersRef.current.delete(id)
+        }, 1_000))
+      })
+      .catch((error: unknown) => {
+        if (abortController.signal.aborted) return
+        requestAbortControllersRef.current.delete(id)
+        const message = error instanceof Error && error.message.trim()
+          ? error.message
+          : 'Bubble Rewrite Request failed.'
+        setLockedRanges((current) => current.map((range) => (
+          range.id === id ? { ...range, status: 'failed', error: message } : range
+        )))
+        requestDismissTimersRef.current.set(id, window.setTimeout(() => {
+          setLockedRanges((current) => current.filter((range) => range.id !== id))
+          requestDismissTimersRef.current.delete(id)
+        }, 5_000))
+      })
+  }
+
+  const handleAddSelectionToChat = () => {
+    const { from, to } = editor.state.selection
+    const text = from !== to ? editor.state.doc.textBetween(from, to, '\n') : ''
+    if (!text.trim()) return
+
+    onAddSelectionToChat?.({
+      documentId: tab.id,
+      documentName: tab.name,
+      text,
+    })
+  }
+
+  const handleSendBubbleActionToChat = (actionId: string) => {
+    const { from, to } = editor.state.selection
+    const text = from !== to ? editor.state.doc.textBetween(from, to, '\n') : ''
+    if (!text.trim() || !isAssistantAvailable) return
+    onSendBubbleActionToChat?.(actionId, { documentId: tab.id, documentName: tab.name, text })
+  }
+
+  const handleMouseDownCapture = (event: MouseEvent<HTMLDivElement>) => {
+    const target = event.target instanceof HTMLElement ? event.target : null
+    isEditingActiveSuggestionRef.current = Boolean(
+      target?.closest('.suggestion-insert') && document.activeElement === suggestionCardRef.current,
+    )
+  }
+
+  const cancelBubbleRewriteRequest = (id: string) => {
+    requestAbortControllersRef.current.get(id)?.abort()
+    requestAbortControllersRef.current.delete(id)
+    const dismissTimer = requestDismissTimersRef.current.get(id)
+    if (dismissTimer !== undefined) {
+      window.clearTimeout(dismissTimer)
+      requestDismissTimersRef.current.delete(id)
+    }
+    setLockedRanges((current) => current.filter((range) => range.id !== id))
+  }
+
+  const selectionHasReservedRange = bubbleMenuSelection.from !== bubbleMenuSelection.to
+    && [...runningLockedRanges, ...Object.values(getSuggestionRanges(editor.state))]
+      .some((range) => bubbleMenuSelection.from < range.to && bubbleMenuSelection.to > range.from)
+
+  const handleChapterNavigationToggle = () => {
+    setIsChapterNavigationCollapsed((isCollapsed) => !isCollapsed)
+  }
+
+  const handleEditorContentClick = () => {
+    setIsChapterNavigationCollapsed(true)
+  }
+
+  const handleChapterNavigationJump = (item: TableOfContentDataItem) => {
+    const surface = surfaceRef.current
+    if (!surface) return
+
+    const surfaceRect = surface.getBoundingClientRect()
+    const itemRect = item.dom.getBoundingClientRect()
+    const top = itemRect.top - surfaceRect.top + surface.scrollTop
+    const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
+
+    if (typeof surface.scrollTo === 'function') {
+      surface.scrollTo({ top, behavior: reducedMotion ? 'auto' : 'smooth' })
+    } else {
+      surface.scrollTop = top
+      surface.dispatchEvent(new Event('scroll'))
+    }
+
+    if (isChapterNavigationNarrow) {
+      setIsChapterNavigationCollapsed(true)
+    }
+  }
+
+  const suggestionNavigation = activeSuggestion
+    ? (() => {
+        const inOrder = getSuggestionsInDocumentOrder()
+        const index = inOrder.findIndex((suggestion) => suggestion.id === activeSuggestion.id)
+        return {
+          hasPrevious: index > 0,
+          hasNext: index !== -1 && index < inOrder.length - 1,
+        }
+      })()
+    : { hasPrevious: false, hasNext: false }
+
+  return (
+    <div
+      ref={surfaceRef}
+      className={`editor-surface ${isActive ? 'is-active' : 'is-hidden'}`}
+      onMouseDownCapture={handleMouseDownCapture}
+      onFocusCapture={handleFocusCapture}
+      onClickCapture={handleClickCapture}
+    >
+      {lockedRanges.map((request) => {
+        const position = requestStatusPositions[request.id]
+        if (!position) return null
+        return (
+          <div
+            key={request.id}
+            className={`bubble-rewrite-status bubble-rewrite-status--${request.status}`}
+            style={{ top: `${position.top}px`, left: `${position.left}px` }}
+          >
+            {request.status === 'running' ? (
+              <button
+                type="button"
+                className="bubble-rewrite-status-button"
+                aria-label="Cancel Bubble Rewrite Request"
+                onClick={() => cancelBubbleRewriteRequest(request.id)}
+              >
+                <span className="bubble-rewrite-status-spinner" aria-hidden="true" />
+                <span className="bubble-rewrite-status-stop" aria-hidden="true">■</span>
+              </button>
+            ) : (
+              <span className="bubble-rewrite-status-outcome" aria-label={request.status === 'succeeded' ? 'Rewrite complete' : 'Rewrite failed'}>
+                {request.status === 'succeeded' ? '✓' : '×'}
+              </span>
+            )}
+            {request.status === 'failed' ? (
+              <div className="bubble-rewrite-error-callout" data-placement={position.calloutSide} role="alert">
+                {request.error}
+              </div>
+            ) : null}
+          </div>
+        )
+      })}
+      {isAiFeaturesEnabled && (onRunAiBubbleCommand || onAddSelectionToChat) ? (
+        <BubbleMenu
+          editor={editor}
+          className={`editor-ai-bubble-menu${selectionHasReservedRange ? ' is-reserved' : ''}`}
+          shouldShow={shouldShowAiBubbleMenu}
+          options={{ shift: { crossAxis: true, padding: 8 } }}
+        >
+          <GeminiModelPicker
+            modelOptions={modelOptions}
+            selectedModelId={selectedModelId}
+            isDisabled={!isAssistantAvailable}
+            missingApiKeyMessage={missingApiKeyMessage}
+            onSelectModel={onSelectModel}
+            onOpenSettings={onOpenSettings}
+          />
+          {onRunAiBubbleCommand ? bubbleCommands.map((command) => (
+            <button
+              key={command.id}
+              type="button"
+              className="editor-ai-bubble-menu-command"
+              disabled={!isAssistantAvailable || isAtBubbleRewriteCapacity}
+              aria-describedby={
+                isAtBubbleRewriteCapacity ? 'bubble-rewrite-capacity-message' : undefined
+              }
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => handleAiBubbleCommand(command)}
+            >
+              {command.label}
+            </button>
+          )) : null}
+          {onSendBubbleActionToChat ? chatBubbleActions.map((action) => (
+            <button
+              key={action.id}
+              type="button"
+              className="editor-ai-bubble-menu-command"
+              disabled={!isAssistantAvailable}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => handleSendBubbleActionToChat(action.id)}
+            >
+              {action.label}
+            </button>
+          )) : null}
+          {onAddSelectionToChat ? (
+            <button
+              type="button"
+              className="editor-ai-bubble-menu-command"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={handleAddSelectionToChat}
+            >
+              {sendSelectionsImmediately ? 'Send to chat' : 'Add to chat'}
+            </button>
+          ) : null}
+          {isAtBubbleRewriteCapacity ? (
+            <span id="bubble-rewrite-capacity-message" className="editor-ai-bubble-menu-capacity" role="status">
+              Three of three corrections are running.
+            </span>
+          ) : null}
+        </BubbleMenu>
+      ) : null}
+      <ChapterNavigation
+        items={isActive ? chapterNavigationItems : []}
+        isCollapsed={isChapterNavigationCollapsed}
+        isNarrow={isChapterNavigationNarrow}
+        onNavigate={handleChapterNavigationJump}
+        onToggle={handleChapterNavigationToggle}
+      />
+      <div className="editor-content-shell" onClick={handleEditorContentClick} onMouseDown={handleBlankEditorAreaMouseDown}>
+        <EditorContent editor={editor} className="editor-content" />
+        <div className="editor-document-stats" aria-label="Document statistics" aria-live="polite">
+          <span>Words: {wordCount}</span>
+          <span aria-hidden="true"> · </span>
+          <span>{readingTimeMinutes} min read</span>
+        </div>
+      </div>
+      {activeSuggestion ? (
+        <div
+          ref={suggestionCardRef}
+          className="suggestion-hover-card"
+          data-placement={suggestionCardPosition?.placement}
+          style={
+            suggestionCardPosition
+              ? { top: `${suggestionCardPosition.top}px`, left: `${suggestionCardPosition.left}px` }
+              : { visibility: 'hidden' }
+          }
+          role="dialog"
+          aria-label="Suggestion details"
+          aria-modal="false"
+          tabIndex={-1}
+          onKeyDown={handleSuggestionCardKeyDown}
+          onClick={(event) => {
+            const target = event.target instanceof HTMLElement ? event.target : null
+            if (!target?.closest('button')) activateSuggestion(activeSuggestion.id)
+          }}
+        >
+          <p className="suggestion-hover-meta">
+            <strong>Author:</strong> {activeSuggestion.author}
+          </p>
+          <p className="suggestion-hover-meta">
+            <strong>Reason:</strong> {activeSuggestion.reason}
+          </p>
+          <div className="suggestion-hover-actions">
+            <button
+              type="button"
+              className="suggestion-hover-action-button"
+              disabled={isReadOnly}
+              onClick={() => handleAccept(activeSuggestion)}
+            >
+              Accept (A)
+            </button>
+            <button
+              type="button"
+              className="suggestion-hover-action-button is-secondary"
+              disabled={isReadOnly}
+              onClick={() => handleReject(activeSuggestion)}
+            >
+              Reject (R)
+            </button>
+            <div className="suggestion-hover-navigation" role="group" aria-label="Suggestion navigation">
+              <span data-tooltip="Previous suggestion (Shift + Left / Up)">
+                <button
+                  type="button"
+                  className="suggestion-hover-navigation-button"
+                  aria-label="Previous suggestion"
+                disabled={!suggestionNavigation.hasPrevious}
+                onClick={() => navigateSuggestion(-1)}
+              >
+                  <span className="suggestion-hover-navigation-icon suggestion-hover-navigation-icon--previous" aria-hidden="true" />
+                </button>
+              </span>
+              <span data-tooltip="Next suggestion (Shift + Right / Down)">
+                <button
+                  type="button"
+                  className="suggestion-hover-navigation-button"
+                  aria-label="Next suggestion"
+                disabled={!suggestionNavigation.hasNext}
+                onClick={() => navigateSuggestion(1)}
+              >
+                  <span className="suggestion-hover-navigation-icon suggestion-hover-navigation-icon--next" aria-hidden="true" />
+                </button>
+              </span>
+            </div>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+type EditorPanelProps = {
+  openTabs: OpenTab[]
+  activeTabId: string | null
+  /** True only while the app settles its first local workspace restoration. */
+  isInitialWorkspaceRestorePending?: boolean
+  isReadOnly?: boolean
+  readOnlyNotice?: string | null
+  tabWarning: string | null
+  pdfWarning: string | null
+  panelSize: number
+  closeConfirmState?: CloseConfirmState | null
+  closeConfirmTab?: OpenTab | null
+  onCloseTab: (tabId: string) => void
+  onCloseOtherTabs?: (tabId: string) => void
+  onCloseAllTabs?: (tabId: string) => void
+  onCancelCloseTabs?: () => void
+  onCancelCloseTab?: () => void
+  onDiscardAndCloseTabs?: () => void
+  onDiscardAndCloseTab?: (tabId: string) => void
+  onSaveTab?: (tabId: string) => void | Promise<unknown>
+  tabSaveStates?: Record<string, 'saving' | 'saved' | 'error'>
+  onSaveAndCloseTabs?: () => void | Promise<unknown>
+  onSaveAndCloseTab?: (tabId: string) => void | Promise<unknown>
+  onSelectTab: (tabId: string) => void
+  onLockTab?: (tabId: string) => void
+  onContentChange: (tabId: string, content: string) => void
+  onPdfMutation?: (tabId: string, serializePdf: () => Promise<Uint8Array>) => void
+  persistedPdfRevisions?: Readonly<Record<string, number>>
+  readPersistedPdf?: (tabId: string) => Promise<File>
+  pdfHighlightNavigation?: { documentId: string, highlightId: string, pageNumber: number, requestId: string } | null
+  /** Kept by the application for this browser session only. */
+  highlightContextSelections?: Readonly<Record<string, readonly string[]>>
+  onHighlightContextSelectionChange?: (tabId: string, selectedHighlightIds: string[]) => void
+  onSavedHighlightsChange?: (tabId: string, highlights: PrioritizedPdfHighlight[]) => void
+  isAiFeaturesEnabled?: boolean
+  onToggleAiFeatures?: () => void
+  isAssistantAvailable?: boolean
+  modelOptions?: readonly AssistantModelOption[]
+  selectedModelId?: string
+  missingApiKeyMessage?: string | null
+  onRunAiBubbleCommand?: (command: AiBubbleMenuCommand, selection: BubbleRewriteSelection, signal: AbortSignal) => void | Promise<void>
+  bubbleCommands?: readonly AiBubbleMenuCommand[]
+  chatBubbleActions?: readonly BubbleAction[]
+  onSendBubbleActionToChat?: (actionId: string, selection: EditorSelectionChatSource) => void
+  onSendPdfBubbleActionToChat?: (actionId: string, selection: PdfSelectionChatSource) => void
+  onAddSelectionToChat?: (selection: EditorSelectionChatSource) => void
+  onAddPdfSelectionToChat?: (selection: PdfSelectionChatSource) => void
+  sendSelectionsImmediately?: boolean
+  onSelectModel?: (modelId: string) => void
+  onOpenSettings?: () => void
+}
+
+type EditorConfirmDialogAction = {
+  label: string
+  onClick: () => void | Promise<unknown>
+  secondary?: boolean
+}
+
+export function EditorConfirmDialog({
+  title,
+  description,
+  labelledBy,
+  describedBy,
+  listItems = [],
+  actions,
+}: {
+  title: string
+  description: ReactNode
+  labelledBy: string
+  describedBy: string
+  listItems?: ReactNode[]
+  actions: EditorConfirmDialogAction[]
+}) {
+  return (
+    <div className="editor-confirm-overlay" role="presentation">
+      <div
+        className="editor-confirm-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={labelledBy}
+        aria-describedby={describedBy}
+      >
+        <h3 id={labelledBy}>{title}</h3>
+        <p id={describedBy}>{description}</p>
+        {listItems.length ? (
+          <ul className="editor-confirm-list">
+            {listItems.map((item, index) => (
+              <li key={index}>
+                {item}
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        <div className="editor-confirm-actions">
+          {actions.map((action) => (
+            <button
+              key={action.label}
+              type="button"
+              className={action.secondary ? 'is-secondary' : undefined}
+              onClick={() => void action.onClick()}
+            >
+              {action.label}
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+export function EditorPanel({
+  openTabs,
+  activeTabId,
+  isInitialWorkspaceRestorePending = false,
+  isReadOnly = false,
+  readOnlyNotice = null,
+  tabWarning,
+  pdfWarning,
+  panelSize,
+  closeConfirmState = null,
+  closeConfirmTab = null,
+  onCloseTab,
+  onCloseOtherTabs = () => undefined,
+  onCloseAllTabs = () => undefined,
+  onCancelCloseTabs,
+  onCancelCloseTab,
+  onDiscardAndCloseTabs,
+  onDiscardAndCloseTab,
+  onSaveTab = () => undefined,
+  tabSaveStates = {},
+  onSaveAndCloseTabs,
+  onSaveAndCloseTab,
+  onSelectTab,
+  onLockTab,
+  onContentChange,
+  onPdfMutation,
+  persistedPdfRevisions = {},
+  readPersistedPdf,
+  pdfHighlightNavigation,
+  highlightContextSelections = {},
+  onHighlightContextSelectionChange,
+  onSavedHighlightsChange,
+  isAiFeaturesEnabled = false,
+  onToggleAiFeatures = () => undefined,
+  isAssistantAvailable = false,
+  modelOptions = [],
+  selectedModelId = '',
+  missingApiKeyMessage = null,
+  onRunAiBubbleCommand,
+  bubbleCommands = AI_BUBBLE_MENU_COMMANDS,
+  chatBubbleActions = [],
+  onSendBubbleActionToChat,
+  onSendPdfBubbleActionToChat,
+  onAddSelectionToChat,
+  onAddPdfSelectionToChat,
+  sendSelectionsImmediately = false,
+  onSelectModel = () => undefined,
+  onOpenSettings,
+}: EditorPanelProps) {
+  const editorMapRef = useRef(new Map<string, Editor>())
+  const [activeEditor, setActiveEditor] = useState<Editor | null>(null)
+  const [tabContextMenu, setTabContextMenu] = useState<TabContextMenuState | null>(null)
+  const suggestionState = useSyncExternalStore(suggestionStore.subscribe, suggestionStore.getState)
+  const resolvedCloseConfirmState = closeConfirmState
+    ?? (closeConfirmTab ? { action: 'close-tab' as const, tabs: [closeConfirmTab] } : null)
+  const handleCancelClose = onCancelCloseTabs ?? onCancelCloseTab ?? (() => undefined)
+  const handleDiscardClose = onDiscardAndCloseTabs
+    ?? (closeConfirmTab && onDiscardAndCloseTab
+      ? () => onDiscardAndCloseTab(closeConfirmTab.id)
+      : () => undefined)
+  const handleSaveClose = onSaveAndCloseTabs
+    ?? (closeConfirmTab && onSaveAndCloseTab
+      ? () => onSaveAndCloseTab(closeConfirmTab.id)
+      : () => undefined)
+  const activeTab = activeTabId ? openTabs.find((tab) => tab.id === activeTabId) ?? null : null
+  const activeTabSuggestions = activeTab ? getSuggestionsForTab(suggestionState, activeTab, { isActive: true }) : []
+  const activeTabEditor = activeTab?.kind === 'pdf'
+    ? null
+    : activeTab
+      ? editorMapRef.current.get(activeTab.id) ?? null
+      : null
+
+  const handleEditorMount = (tabId: string, editor: Editor | null) => {
+    if (editor) {
+      editorMapRef.current.set(tabId, editor)
+      if (tabId === activeTabId) {
+        setActiveEditor(editor)
+      }
+    } else {
+      editorMapRef.current.delete(tabId)
+      if (tabId === activeTabId) {
+        setActiveEditor(null)
+      }
+    }
+  }
+
+  // The editors for open text tabs stay mounted, so their instances are
+  // already available when a PDF tab is replaced by a text tab. Updating the
+  // toolbar state before paint prevents its fixed-height chrome from being
+  // inserted a frame later and shifting the document down.
+  useLayoutEffect(() => {
+    setActiveEditor(activeTabId ? editorMapRef.current.get(activeTabId) ?? null : null)
+  }, [activeTabId])
+
+  useEffect(() => {
+    if (tabContextMenu && !openTabs.some((tab) => tab.id === tabContextMenu.tabId)) {
+      setTabContextMenu(null)
+    }
+  }, [openTabs, tabContextMenu])
+
+  const handleAcceptAll = () => {
+    if (isReadOnly || !activeEditor || !activeTabSuggestions.length) return
+    const result = applySuggestionChanges(activeEditor, activeTabSuggestions)
+    suggestionStore.removeSuggestions(result.appliedIds)
+    suggestionStore.discardSuggestions(result.droppedIds)
+    if (result.warning) suggestionStore.setWarning(result.warning)
+    else suggestionStore.clearWarning()
+  }
+
+  const handleRejectAll = () => {
+    if (isReadOnly || !activeTabSuggestions.length) return
+    suggestionStore.removeSuggestions(activeTabSuggestions.map((suggestion) => suggestion.id))
+    suggestionStore.clearWarning()
+  }
+
+  const closeTabContextMenu = () => {
+    setTabContextMenu(null)
+  }
+
+  const handleTabClick = (tabId: string) => {
+    closeTabContextMenu()
+    onSelectTab(tabId)
+  }
+
+  const handleTabClose = (tabId: string) => {
+    closeTabContextMenu()
+    onCloseTab(tabId)
+  }
+
+  const openTabContextMenu = (tabId: string, position: { x: number; y: number }, triggerElement: HTMLElement) => {
+    onSelectTab(tabId)
+    setTabContextMenu({
+      tabId,
+      ...position,
+      triggerElement,
+    })
+  }
+
+  const handleTabContextMenu = (event: MouseEvent<HTMLDivElement>, tabId: string) => {
+    const triggerElement = event.currentTarget.querySelector<HTMLElement>('[role="tab"]')
+    if (!triggerElement) return
+    event.preventDefault()
+    event.stopPropagation()
+    openTabContextMenu(tabId, { x: event.clientX, y: event.clientY }, triggerElement)
+  }
+
+  const handleTabKeyboardContextMenu = (event: KeyboardEvent<HTMLButtonElement>, tabId: string) => {
+    if (!isContextMenuKeyboardEvent(event)) return
+    event.preventDefault()
+    event.stopPropagation()
+    openTabContextMenu(tabId, getContextMenuPosition(event.currentTarget), event.currentTarget)
+  }
+
+  const handleCloseOthers = (tabId: string) => {
+    closeTabContextMenu()
+    onCloseOtherTabs(tabId)
+  }
+
+  const handleCloseAll = (tabId: string) => {
+    closeTabContextMenu()
+    onCloseAllTabs(tabId)
+  }
+
+  const closeConfirmTabs = resolvedCloseConfirmState?.tabs ?? []
+  const isMultiCloseConfirm = closeConfirmTabs.length > 1
+  const closeConfirmCopy = resolvedCloseConfirmState
+    ? resolvedCloseConfirmState.action === 'close-all'
+      ? {
+          saveLabel: 'Save and close all',
+          headingText: 'Closing all tabs will discard them.',
+        }
+      : resolvedCloseConfirmState.action === 'close-others'
+        ? {
+            saveLabel: 'Save and close others',
+            headingText: 'Closing the other tabs will discard them.',
+          }
+        : {
+            saveLabel: 'Save and close',
+            headingText: 'What would you like to do?',
+          }
+    : null
+
+  const tabContextMenuActions: ContextMenuAction[] = tabContextMenu
+    ? [
+      { id: 'close', label: 'Close', onSelect: () => handleTabClose(tabContextMenu.tabId) },
+      { id: 'close-others', label: 'Close Others', onSelect: () => handleCloseOthers(tabContextMenu.tabId) },
+      { id: 'close-all', label: 'Close All', onSelect: () => handleCloseAll(tabContextMenu.tabId) },
+    ]
+    : []
+
+  return (
+    <section
+      className="panel panel--editor"
+      data-testid="panel-editor"
+      data-panel-size={panelSize}
+      aria-busy={isInitialWorkspaceRestorePending ? 'true' : 'false'}
+    >
+      <div className="editor-chrome">
+        <div className="panel-header panel-header--editor">
+          {isInitialWorkspaceRestorePending ? (
+            <div className="editor-tabs editor-tabs--restoration" aria-hidden="true">
+              <span className="workspace-restoration-tab" />
+              <span className="workspace-restoration-tab workspace-restoration-tab--short" />
+            </div>
+          ) : openTabs.length ? (
+            <div className="editor-tabs" role="tablist" aria-label="Open tabs">
+              {openTabs.map((tab) => {
+                const isActive = tab.id === activeTabId
+                const isPreview = !tab.isPinned
+                return (
+                  <div
+                    key={tab.id}
+                    className={`editor-tab ${isActive ? 'is-active' : ''} ${isPreview ? 'is-preview' : 'is-locked'}`}
+                    data-tab-state={isPreview ? 'preview' : 'locked'}
+                    onContextMenu={(event) => handleTabContextMenu(event, tab.id)}
+                  >
+                    <EditorTabButton
+                      tab={tab}
+                      isActive={isActive}
+                      onClick={() => handleTabClick(tab.id)}
+                      onDoubleClick={() => {
+                        if (isPreview) onLockTab?.(tab.id)
+                      }}
+                      onKeyDown={(event) => handleTabKeyboardContextMenu(event, tab.id)}
+                    />
+                    <button
+                      type="button"
+                      className="tab-close"
+                      aria-label={`Close ${tab.name}`}
+                      onClick={() => handleTabClose(tab.id)}
+                    >
+                      <span aria-hidden="true">x</span>
+                    </button>
+                  </div>
+                )
+              })}
+            </div>
+          ) : (
+            <div className="editor-tabs editor-tabs--empty" aria-hidden="true" />
+          )}
+        </div>
+        {activeTabEditor && activeTab ? (
+          <EditorToolbar
+            editor={activeTabEditor}
+            activeTab={activeTab}
+            isReadOnly={isReadOnly}
+            panelSize={panelSize}
+            suggestionActionCount={activeTabSuggestions.length}
+            onAcceptAll={handleAcceptAll}
+            onRejectAll={handleRejectAll}
+            saveStatus={tabSaveStates[activeTab.id]}
+            onRetrySave={onSaveTab}
+            isAiFeaturesEnabled={isAiFeaturesEnabled}
+            onToggleAiFeatures={onToggleAiFeatures}
+          />
+        ) : null}
+      </div>
+      <div className={`panel-body panel-body--editor${activeTab?.kind === 'pdf' ? ' panel-body--pdf' : ''}`}>
+        {tabWarning ? (
+          <div className="panel-warning" role="status">
+            {tabWarning}
+          </div>
+        ) : null}
+        {pdfWarning ? (
+          <div className="panel-warning" role="status">
+            {pdfWarning}
+          </div>
+        ) : null}
+        {readOnlyNotice ? (
+          <div className="panel-message" role="status">
+            {readOnlyNotice}
+          </div>
+        ) : null}
+        <div className="editor-stack">
+          {isInitialWorkspaceRestorePending ? (
+            <div
+              className="workspace-restoration-placeholder workspace-restoration-placeholder--editor"
+              data-testid="editor-restoration-placeholder"
+            >
+              <div className="workspace-restoration-status" role="status" aria-live="polite" aria-label="Restoring workspace">
+                Restoring workspace…
+              </div>
+              <div className="workspace-restoration-document" aria-hidden="true">
+                <span className="workspace-restoration-line" />
+                <span className="workspace-restoration-line" />
+                <span className="workspace-restoration-line workspace-restoration-line--short" />
+                <span className="workspace-restoration-line" />
+              </div>
+            </div>
+          ) : openTabs.length ? (
+            <>
+              {openTabs.map((tab) => (
+                tab.kind === 'prompt-builder'
+                  ? <div key={tab.id} className={`editor-tab-content ${tab.id === activeTabId ? 'is-active' : ''}`} hidden={tab.id !== activeTabId}><PromptBuilder /></div>
+                  : tab.kind === 'pdf'
+                  ? <PdfViewerTab
+                      key={tab.id}
+                      tab={tab}
+                      isActive={tab.id === activeTabId}
+                      isReadOnly={isReadOnly}
+                      onPdfMutation={(serializePdf) => onPdfMutation?.(tab.id, serializePdf)}
+                      persistedRevision={persistedPdfRevisions[tab.id]}
+                      readPersistedPdf={readPersistedPdf}
+                      highlightNavigation={pdfHighlightNavigation?.documentId === tab.id ? pdfHighlightNavigation : null}
+                      selectedHighlightIds={highlightContextSelections[tab.id]}
+                      onHighlightContextSelectionChange={onHighlightContextSelectionChange}
+                      onSavedHighlightsChange={onSavedHighlightsChange}
+                      onSaveTab={onSaveTab}
+                      isSaving={tabSaveStates[tab.id] === 'saving'}
+                      isAiFeaturesEnabled={isAiFeaturesEnabled}
+                      onToggleAiFeatures={onToggleAiFeatures}
+                      onAddSelectionToChat={onAddPdfSelectionToChat}
+                      chatBubbleActions={chatBubbleActions}
+                      onSendBubbleActionToChat={onSendPdfBubbleActionToChat}
+                      sendSelectionsImmediately={sendSelectionsImmediately}
+                    />
+                  : (
+                      <TabEditor
+                        key={tab.id}
+                        tab={tab}
+                        isActive={tab.id === activeTabId}
+                        isReadOnly={isReadOnly}
+                        isAiFeaturesEnabled={isAiFeaturesEnabled}
+                        isAssistantAvailable={isAssistantAvailable}
+                        modelOptions={modelOptions}
+                        selectedModelId={selectedModelId}
+                        missingApiKeyMessage={missingApiKeyMessage}
+                        onContentChange={onContentChange}
+                        onRunAiBubbleCommand={onRunAiBubbleCommand}
+                        bubbleCommands={bubbleCommands}
+                        chatBubbleActions={chatBubbleActions}
+                        onSendBubbleActionToChat={onSendBubbleActionToChat}
+                        onAddSelectionToChat={onAddSelectionToChat}
+                        sendSelectionsImmediately={sendSelectionsImmediately}
+                        onSelectModel={onSelectModel}
+                        onOpenSettings={onOpenSettings}
+                        onEditorMount={handleEditorMount}
+                      />
+                    )
+              ))}
+            </>
+          ) : (
+            <div className="panel-empty">
+              Open a file from the explorer to start writing. Tabs and
+              history will live here.
+            </div>
+          )}
+        </div>
+        {tabContextMenu ? (
+          <ContextMenu
+            label="Editor tab actions"
+            position={tabContextMenu}
+            actions={tabContextMenuActions}
+            returnFocusTo={tabContextMenu.triggerElement}
+            className="editor-tab-context-menu"
+            onDismiss={closeTabContextMenu}
+          />
+        ) : null}
+        {resolvedCloseConfirmState && closeConfirmCopy ? (
+          <EditorConfirmDialog
+            title="Unsaved changes"
+            labelledBy="unsaved-close-title"
+            describedBy="unsaved-close-description"
+            description={isMultiCloseConfirm ? (
+              `These files have unsaved changes. ${closeConfirmCopy.headingText}`
+            ) : (
+              <>
+                <strong>{closeConfirmTabs[0]?.name}</strong> has unsaved changes. {closeConfirmCopy.headingText}
+              </>
+            )}
+            listItems={isMultiCloseConfirm
+              ? closeConfirmTabs.map((tab) => <strong>{tab.name}</strong>)
+              : []}
+            actions={[
+              { label: closeConfirmCopy.saveLabel, onClick: handleSaveClose },
+              { label: 'Discard changes', onClick: handleDiscardClose, secondary: true },
+              { label: 'Cancel', onClick: handleCancelClose, secondary: true },
+            ]}
+          />
+        ) : null}
+      </div>
+    </section>
+  )
+}

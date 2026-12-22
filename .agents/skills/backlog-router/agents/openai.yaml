@@ -1,0 +1,4 @@
+interface:
+  display_name: "Backlog Router"
+  short_description: "Routes requests to issues or a grilled PRD"
+  default_prompt: "Route this request into the appropriate backlog artifact: $ARGUMENTS"

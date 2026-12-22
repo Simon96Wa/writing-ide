@@ -1,0 +1,26 @@
+diff --git a/node_modules/pdfjs-dist/build/pdf.worker.mjs b/node_modules/pdfjs-dist/build/pdf.worker.mjs
+--- a/node_modules/pdfjs-dist/build/pdf.worker.mjs
++++ b/node_modules/pdfjs-dist/build/pdf.worker.mjs
+@@ -36488,7 +36488,8 @@ class PartialEvaluator {
+                 lang,
+                 disableNormalization,
+                 keepWhiteSpace,
+-                prevRefs: seenRefs
++                prevRefs: seenRefs,
++                intersector
+               }).then(function () {
+                 if (!sinkWrapper.enqueueInvoked) {
+                   emptyXObjectCache.set(name, dict.objId, true);
+diff --git a/node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs b/node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs
+--- a/node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs
++++ b/node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs
+@@ -42546,7 +42546,8 @@ class PartialEvaluator {
+                 lang,
+                 disableNormalization,
+                 keepWhiteSpace,
+-                prevRefs: seenRefs
++                prevRefs: seenRefs,
++                intersector
+               }).then(function () {
+                 if (!sinkWrapper.enqueueInvoked) {
+                   emptyXObjectCache.set(name, dict.objId, true);
