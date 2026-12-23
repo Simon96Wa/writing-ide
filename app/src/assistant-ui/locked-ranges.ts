@@ -33,8 +33,8 @@ const buildDecorations = (doc: EditorState['doc'], ranges: readonly LockedRange[
 
 const mapRangesThroughTransaction = (ranges: readonly LockedRange[], tr: Transaction): LockedRange[] => (
   ranges.flatMap((range) => {
-    const from = tr.mapping.map(range.from, -1)
-    const to = tr.mapping.map(range.to, 1)
+    const from = tr.mapping.map(range.from, 1)
+    const to = tr.mapping.map(range.to, -1)
     return to > from ? [{ ...range, from, to }] : []
   })
 )
@@ -48,8 +48,8 @@ const intersects = (from: number, to: number, range: LockedRange) => (
 const transactionTouchesLockedRange = (tr: Transaction, ranges: readonly LockedRange[]) => tr.steps.some((step, index) => {
   const mappedRanges = ranges.map((range) => ({
     ...range,
-    from: tr.mapping.slice(0, index).map(range.from, -1),
-    to: tr.mapping.slice(0, index).map(range.to, 1),
+    from: tr.mapping.slice(0, index).map(range.from, 1),
+    to: tr.mapping.slice(0, index).map(range.to, -1),
   }))
   let touches = false
   step.getMap().forEach((oldStart, oldEnd) => {

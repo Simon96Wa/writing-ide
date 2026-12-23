@@ -95,10 +95,12 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  overscroll-behavior-y: none;
   display: flex;
   flex-direction: column;
   gap: 4px;
   padding-top: 12px;
+  padding-right: 16px;
 }
 
 .chat-hydration-placeholder {
@@ -147,10 +149,19 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  padding-right: 4px;
 }
 
 .chat-navigation-content--overview {
   overflow-y: auto;
+  overscroll-behavior-y: none;
+  margin-right: 4px;
+  padding-right: 16px;
+}
+
+.chat-thread::-webkit-scrollbar-track:vertical,
+.chat-navigation-content--overview::-webkit-scrollbar-track:vertical {
+  margin-top: 12px;
 }
 
 .chat-thread-detail-title {

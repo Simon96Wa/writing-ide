@@ -68,7 +68,7 @@ type RenderEditorPanelOptions = {
   selectedModelId?: string
   onSelectModel?: (modelId: string) => void
   isDirty?: boolean
-  saveStatus?: 'saving' | 'saved' | 'error'
+  saveStatus?: 'saving' | 'saved' | 'error' | 'paused'
   panelSize?: number
   isReadOnly?: boolean
 }
@@ -944,14 +944,40 @@ describe('EditorPanel AI Bubble Menu', () => {
     await waitFor(() => {
       expect(textbox.querySelector('.locked-range')).toHaveTextContent('this sentence')
     })
-    expect(window.getSelection()?.toString()).toBe('this sentence')
-    expect(document.querySelector('.editor-ai-bubble-menu.is-reserved')).toBeInTheDocument()
+    expect(window.getSelection()?.toString()).toBe('')
 
     finishRequest?.()
     await waitFor(() => {
       expect(textbox.querySelector('.locked-range')).toBeNull()
       expect(document.querySelector('.editor-ai-bubble-menu.is-reserved')).toBeNull()
     })
+  })
+
+  it.each(['all', 'paragraph'])('allows writing a new paragraph after a locked %s selection', async (selection) => {
+    const user = userEvent.setup()
+    renderEditorPanel('First paragraph.\n\nSecond paragraph.', {
+      isAiFeaturesEnabled: true,
+      isAssistantAvailable: true,
+      onRunAiBubbleCommand: () => new Promise<void>(() => undefined),
+    })
+
+    const textbox = await screen.findByRole('textbox', { name: /editor for draft\.md/i })
+    if (selection === 'all') {
+      textbox.focus()
+      await user.keyboard('{Control>}a{/Control}')
+    } else {
+      selectEditorText(textbox, 'Second paragraph.')
+    }
+    await user.click(await screen.findByRole('button', { name: 'Correct' }))
+    await waitFor(() => expect(textbox.querySelector('.locked-range')).toBeInTheDocument())
+    await user.keyboard('{Enter}New paragraph')
+
+    expect(textbox.querySelectorAll('p')).toHaveLength(3)
+    expect(textbox.querySelectorAll('p')[2]).toHaveTextContent('New paragraph')
+    expect(textbox.querySelector('.locked-range')).not.toHaveTextContent('New paragraph')
+    selectEditorText(textbox, 'Second paragraph.')
+    await user.keyboard('Changed')
+    expect(textbox).toHaveTextContent('Second paragraph.')
   })
 
   it('cancels only the selected Bubble Rewrite Request with an accessible status control', async () => {
@@ -3005,6 +3031,16 @@ describe('EditorPanel toolbar', () => {
 
     expect(await screen.findByRole('status')).toHaveTextContent('Could not save')
     await user.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(onSaveTab).toHaveBeenCalledWith('tab-1')
+  })
+
+  it('explains paused auto-save and offers an explicit save', async () => {
+    const user = userEvent.setup()
+    const onSaveTab = vi.fn()
+    renderEditorPanel('Unsaved draft', { saveStatus: 'paused', onSaveTab })
+
+    expect(await screen.findByRole('status')).toHaveTextContent('Auto-save paused')
+    await user.click(screen.getByRole('button', { name: /save \(may overwrite external changes\)/i }))
     expect(onSaveTab).toHaveBeenCalledWith('tab-1')
   })
 

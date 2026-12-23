@@ -34,6 +34,7 @@ export type ExplorerPlaceholder = {
   id: string
   kind: 'file' | 'directory'
   parentId: string
+  name?: string
 }
 
 export const buildExplorerTreeData = (node: TreeNode): ExplorerTreeData => {
@@ -82,14 +83,14 @@ export const createExplorerTreeDataWithPlaceholder = (
       ...treeData.items,
       [placeholder.parentId]: {
         ...parent,
-        children: [...(parent.children ?? []), placeholder.id],
+        children: [placeholder.id, ...(parent.children ?? [])],
       },
       [placeholder.id]: {
         id: placeholder.id,
-        data: { id: placeholder.id, name: '', kind: placeholder.kind },
+        data: { id: placeholder.id, name: placeholder.name ?? '', kind: placeholder.kind },
         children: placeholder.kind === 'directory' ? [] : undefined,
         isFolder: placeholder.kind === 'directory',
-        canRename,
+        canRename: canRename && placeholder.name === undefined,
         canMove: false,
       },
     },

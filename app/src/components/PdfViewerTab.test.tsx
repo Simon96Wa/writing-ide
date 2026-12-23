@@ -1520,6 +1520,29 @@ describe('PdfViewerTab', () => {
     expect(viewer.currentPageNumber).toBe(2)
   })
 
+  it('selects the page number on focus and applies or restores it on blur', async () => {
+    const user = userEvent.setup()
+    render(<PdfViewerTab tab={tab('page-input.pdf')} isActive />)
+    await screen.findByLabelText('PDF reader for page-input.pdf')
+    const viewer = viewerInstances.at(-1)!
+    const pageInput = screen.getByLabelText('PDF page') as HTMLInputElement
+    const select = vi.spyOn(pageInput, 'select')
+
+    await user.click(pageInput)
+    expect(select).toHaveBeenCalledOnce()
+    await user.clear(pageInput)
+    await user.type(pageInput, '2')
+    await user.tab()
+    expect(viewer.currentPageNumber).toBe(2)
+
+    await user.click(pageInput)
+    await user.clear(pageInput)
+    await user.type(pageInput, '999')
+    await user.tab()
+    expect(viewer.currentPageNumber).toBe(2)
+    expect(pageInput).toHaveValue(2)
+  })
+
   it('enables PDF.js permission enforcement in the reader', async () => {
     render(<PdfViewerTab tab={tab('permissions-enabled.pdf')} isActive />)
 

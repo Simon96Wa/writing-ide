@@ -586,6 +586,17 @@ describe('ChatPanel', () => {
     expect(screen.getByText('const ready = true')).toBeInTheDocument()
   })
 
+  it('renders LaTeX math in assistant replies', async () => {
+    renderChatPanel({
+      messages: [buildAssistantMessage('math-1', 'Familiarization $\\rightarrow$ Generating codes\n\n$$\nx^2\n$$')],
+    })
+
+    const message = await screen.findByTestId('chat-message-assistant')
+    await vi.waitFor(() => expect(message.querySelectorAll('.katex')).toHaveLength(2))
+    expect(message.querySelector('math')).toHaveTextContent('→')
+    expect(message.querySelector('.katex-display math')).toHaveTextContent('x2')
+  })
+
   it('shows transcript actions below their bubble only while the message is hovered', async () => {
     const user = userEvent.setup()
     renderChatPanel({

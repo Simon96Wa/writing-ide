@@ -17,6 +17,9 @@ import { useAISDKError } from '@assistant-ui/ai-sdk'
 import { type FormEvent, type MouseEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { MarkdownTextPrimitive } from '@assistant-ui/react-markdown'
 import remarkGfm from 'remark-gfm'
+import remarkMath from 'remark-math'
+import rehypeKatex from 'rehype-katex'
+import 'katex/dist/katex.min.css'
 import { getSuggestionStatusLabel } from '../assistant-ui/transcript'
 import {
   REWRITE_SUGGESTIONS_DATA_NAME,
@@ -273,7 +276,8 @@ const ChatMessageText = () => {
     <>
       <MarkdownTextPrimitive
         className="chat-markdown"
-        remarkPlugins={[remarkGfm]}
+        remarkPlugins={[remarkGfm, remarkMath]}
+        rehypePlugins={[rehypeKatex]}
         defer
         components={{
           a: ({ children, href, ...props }) => (

@@ -140,7 +140,14 @@ describe('ExplorerPanel adapter', () => {
     const fileResult = screen.getByRole('button', { name: 'Open draft.md in project/notes/chapter' })
     expect(fileResult).toHaveTextContent('project/notes/chapter')
     fireEvent.click(fileResult)
+    act(() => vi.advanceTimersByTime(50))
     expect(props.onOpenFile).toHaveBeenCalledWith(draft, 'preview')
+    fireEvent.click(fileResult)
+    fireEvent.click(fileResult)
+    fireEvent.doubleClick(fileResult)
+    act(() => vi.advanceTimersByTime(50))
+    expect(props.onOpenFile).toHaveBeenCalledTimes(2)
+    expect(props.onOpenFile).toHaveBeenLastCalledWith(draft, 'locked')
 
     fireEvent.keyDown(search, { key: 'Escape' })
     expect(screen.getByRole('tree', { name: 'Directories' })).toBeInTheDocument()
@@ -233,6 +240,8 @@ describe('ExplorerPanel adapter', () => {
     const files = screen.getByRole('tree', { name: 'Files' })
     const directories = screen.getByRole('tree', { name: 'Directories' })
     expect(files.compareDocumentPosition(directories) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'New file' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'New folder' })).not.toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'Open file' }))
     fireEvent.click(screen.getByRole('button', { name: 'Open another directory' }))
@@ -262,6 +271,77 @@ describe('ExplorerPanel adapter', () => {
     expect(onCloseFileEntry).toHaveBeenCalledWith(fileEntry.id)
   })
 
+  it.each([
+    { action: 'New file', name: 'chapter', expectedName: 'chapter.md', callback: 'onCreateFile', icon: 'md' },
+    { action: 'New folder', name: 'chapter', expectedName: 'chapter', callback: 'onCreateFolder', icon: 'folder' },
+  ] as const)('creates a child through the folder hover action $action', async ({ action, name, expectedName, callback, icon }) => {
+    const fileEntry: FileNode = { id: 'brief.md', name: 'brief.md', kind: 'file' }
+    const existingFile: FileNode = { id: 'project/notes/existing.md', name: 'existing.md', kind: 'file' }
+    const notes: DirectoryNode = { id: 'project/notes', name: 'notes', kind: 'directory', children: [existingFile] }
+    const directory: DirectoryNode = { ...project, children: [...project.children.slice(0, 2), notes] }
+    const createdNode = callback === 'onCreateFile'
+      ? { id: `${notes.id}/${expectedName}`, name: expectedName, kind: 'file' as const }
+      : { id: `${notes.id}/${expectedName}`, name: expectedName, kind: 'directory' as const, children: [] }
+    let finishCreate!: () => void
+    const pendingCreate = new Promise<void>((resolve) => { finishCreate = resolve })
+    const { props, rerender } = renderExplorer({
+      tree: deriveExplorerTree(createExplorerWorkingSet({ directories: [directory], fileEntries: [fileEntry] })),
+      directoryIds: [project.id],
+      fileEntryIds: [fileEntry.id],
+      onCreateFile: vi.fn(async (parentId, fileName): Promise<FileNode> => {
+        await pendingCreate
+        return { id: `${parentId}/${fileName}`, name: fileName, kind: 'file' }
+      }),
+      onCreateFolder: vi.fn(async (parentId, folderName): Promise<DirectoryNode> => {
+        await pendingCreate
+        return { id: `${parentId}/${folderName}`, name: folderName, kind: 'directory', children: [] }
+      }),
+    })
+
+    expect(screen.getByRole('button', { name: `${action} in project` })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: `${action} in brief.md` })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: `${action} in draft.md` })).not.toBeInTheDocument()
+
+    const folder = screen.getByRole('button', { name: 'notes' })
+    const createButton = screen.getByRole('button', { name: `${action} in notes` })
+    const row = createButton.closest('.explorer-tree-item-content')
+    expect(row).toHaveClass('explorer-tree-item-content--create-hidden')
+    fireEvent.mouseEnter(folder)
+    expect(row).toHaveClass('explorer-tree-item-content--create-visible')
+    fireEvent.mouseLeave(folder)
+    expect(row).toHaveClass('explorer-tree-item-content--create-hidden')
+    fireEvent.mouseEnter(folder)
+    fireEvent.click(createButton)
+    act(() => vi.runAllTimers())
+    const input = screen.getByRole('textbox', { name: 'Rename item' })
+    const placeholderRow = input.closest('li')!
+    const existingRow = getTreeRow(existingFile.name)
+    expect(placeholderRow.nextElementSibling).toBe(existingRow)
+    expect(placeholderRow.firstElementChild).toHaveAttribute('style', existingRow.firstElementChild?.getAttribute('style'))
+    expect(placeholderRow.querySelector(`.tree-file-icon-${icon}`)).toBeInTheDocument()
+    expect(input).toHaveFocus()
+    fireEvent.change(input, { target: { value: name } })
+    fireEvent.submit(input.closest('form')!)
+
+    expect(props[callback]).toHaveBeenCalledWith('project/notes', expectedName)
+    expect(screen.queryByRole('textbox', { name: 'Rename item' })).not.toBeInTheDocument()
+    expect(placeholderRow).toHaveTextContent(name)
+    expect(placeholderRow.querySelector(`.tree-file-icon-${icon}`)).toBeInTheDocument()
+    expect(placeholderRow.nextElementSibling).toBe(existingRow)
+    fireEvent.click(createButton)
+    act(() => vi.runAllTimers())
+    expect(screen.queryByRole('textbox', { name: 'Rename item' })).not.toBeInTheDocument()
+    expect(props[callback]).toHaveBeenCalledTimes(1)
+
+    await act(async () => { finishCreate() })
+    rerender(<ExplorerPanel {...props} tree={deriveExplorerTree(createExplorerWorkingSet({
+      directories: [{ ...directory, children: [...directory.children.slice(0, 2), { ...notes, children: [createdNode, existingFile] }] }],
+      fileEntries: [fileEntry],
+    }))} />)
+    expect(placeholderRow).not.toBeInTheDocument()
+    expect(getTreeRow(expectedName).querySelector(`.tree-file-icon-${icon === 'folder' ? 'folder-open' : icon}`)).toBeInTheDocument()
+  })
+
   it('renders and invokes a representative Favorite shortcut without offering one for PDFs', () => {
     const favorite = project.children[0] as FileNode
     const onOpenFavorite = vi.fn()
@@ -280,13 +360,19 @@ describe('ExplorerPanel adapter', () => {
     expect(screen.queryByRole('button', { name: /reference\.pdf.*Favorites/ })).not.toBeInTheDocument()
   })
 
-  it('surfaces a local create failure and cleans up the temporary row', async () => {
+  it('surfaces a create failure from the Directories whitespace context menu and cleans up the temporary row', async () => {
     const onCreateFile = vi.fn(async (): Promise<FileNode> => {
       throw new Error('handle unavailable')
     })
-    renderExplorer({ onCreateFile })
+    renderExplorer({
+      tree: deriveExplorerTree(createExplorerWorkingSet({ directories: [project] })),
+      directoryIds: [project.id],
+      onCreateFile,
+    })
 
-    fireEvent.click(screen.getByRole('button', { name: 'New file' }))
+    fireEvent.click(screen.getByRole('button', { name: 'project' }))
+    fireEvent.contextMenu(screen.getByTestId('explorer-directory-section-whitespace'))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'New file' }))
     act(() => vi.runAllTimers())
     const input = screen.getByRole('textbox', { name: 'Rename item' })
     fireEvent.change(input, { target: { value: 'draft' } })
@@ -301,8 +387,7 @@ describe('ExplorerPanel adapter', () => {
   it('keeps sample Explorer rendering read-only without exposing mutation controls', () => {
     renderExplorer({ workspaceMode: 'sample' })
 
-    expect(screen.queryByRole('button', { name: 'New file' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'New folder' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^New (file|folder) in / })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Refresh explorer' })).not.toBeInTheDocument()
     fireEvent.contextMenu(getTreeRow('draft.md'))
     expect(screen.queryByRole('menu', { name: 'Explorer item actions' })).not.toBeInTheDocument()

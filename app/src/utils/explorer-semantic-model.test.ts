@@ -147,7 +147,7 @@ describe('Explorer semantic model', () => {
     )
 
     expect(treeData.items['project/drafts']).toMatchObject({
-      children: ['project/drafts/outline.md', '__explorer-create__:file:project/drafts'],
+      children: ['__explorer-create__:file:project/drafts', 'project/drafts/outline.md'],
       isFolder: true,
     })
     expect(treeData.items['__explorer-create__:file:project/drafts']).toMatchObject({

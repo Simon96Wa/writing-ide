@@ -693,7 +693,7 @@ type EditorToolbarProps = {
   suggestionActionCount: number
   onAcceptAll: () => void
   onRejectAll: () => void
-  saveStatus?: 'saving' | 'saved' | 'error'
+  saveStatus?: 'saving' | 'saved' | 'error' | 'paused'
   onRetrySave: (tabId: string) => void | Promise<unknown>
   onToggleAiFeatures: () => void
 }
@@ -1166,11 +1166,11 @@ const EditorToolbar = ({
               <div className="editor-toolbar-separator" aria-hidden="true" />
               <div className="editor-toolbar-group editor-save-status" aria-label="Save status">
                 <span role="status" aria-live="polite">
-                  {saveStatus === 'saving' ? 'Saving…' : saveStatus === 'error' ? 'Could not save' : 'Saved'}
+                  {saveStatus === 'saving' ? 'Saving…' : saveStatus === 'error' ? 'Could not save' : saveStatus === 'paused' ? 'Auto-save paused' : 'Saved'}
                 </span>
-                {saveStatus === 'error' ? (
+                {saveStatus === 'error' || saveStatus === 'paused' ? (
                   <button type="button" onClick={() => void onRetrySave(activeTab.id)}>
-                    Retry
+                    {saveStatus === 'paused' ? 'Save (may overwrite external changes)' : 'Retry'}
                   </button>
                 ) : null}
               </div>
@@ -2124,11 +2124,17 @@ const TabEditor = ({
       return
     }
 
-    const { from, to } = editor.state.selection
-    const selectedText = from !== to ? editor.state.doc.textBetween(from, to, '\n') : ''
+    const { selection: currentSelection, doc } = editor.state
+    const selectedText = currentSelection.empty ? '' : doc.textBetween(currentSelection.from, currentSelection.to, '\n')
     if (!selectedText.trim()) {
       return
     }
+    const from = currentSelection instanceof AllSelection
+      ? TextSelection.near(doc.resolve(currentSelection.from), 1).from
+      : currentSelection.from
+    const to = currentSelection instanceof AllSelection
+      ? TextSelection.near(doc.resolve(currentSelection.to), -1).to
+      : currentSelection.to
     const id = `bubble-lock-${nextLockedRangeIdRef.current++}`
     const selection: BubbleRewriteSelection = {
       id,
@@ -2142,6 +2148,8 @@ const TabEditor = ({
     setBubbleMenuSelection({ from, to })
     requestAbortControllersRef.current.set(id, abortController)
     setLockedRanges((current) => [...current, { ...selection, status: 'running' }])
+    editor.view.dispatch(editor.state.tr.setSelection(TextSelection.near(doc.resolve(to), -1)))
+    editor.commands.focus()
     void Promise.resolve(onRunAiBubbleCommand(command, selection, abortController.signal))
       .then(() => {
         if (abortController.signal.aborted) return
@@ -2459,7 +2467,7 @@ type EditorPanelProps = {
   onDiscardAndCloseTabs?: () => void
   onDiscardAndCloseTab?: (tabId: string) => void
   onSaveTab?: (tabId: string) => void | Promise<unknown>
-  tabSaveStates?: Record<string, 'saving' | 'saved' | 'error'>
+  tabSaveStates?: Record<string, 'saving' | 'saved' | 'error' | 'paused'>
   onSaveAndCloseTabs?: () => void | Promise<unknown>
   onSaveAndCloseTab?: (tabId: string) => void | Promise<unknown>
   onSelectTab: (tabId: string) => void

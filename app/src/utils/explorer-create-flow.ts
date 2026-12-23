@@ -1,17 +1,14 @@
 import {
   resolveCreateTargetParentId,
   validateExplorerItemName,
+  type ExplorerPlaceholder,
 } from './explorer-semantic-model'
 
 export { resolveCreateTargetParentId }
 
 export type ExplorerCreateKind = 'file' | 'directory'
 
-export type ExplorerPlaceholderItem = {
-  id: string
-  kind: ExplorerCreateKind
-  parentId: string
-}
+export type ExplorerPlaceholderItem = ExplorerPlaceholder
 
 const PLACEHOLDER_PREFIX = '__explorer-create__'
 

@@ -754,7 +754,8 @@ function App({
   } | null>(null)
   const attachmentCaptureGenerationRef = useRef(0)
   const explorerAttachmentCapturesRef = useRef(new Map<string, string>())
-  const [isAiFeaturesEnabled, setIsAiFeaturesEnabled] = useState(loadAiFeaturesEnabled)
+  const [aiFeaturesPreference, setAiFeaturesPreference] = useState(loadAiFeaturesEnabled)
+  const isAiFeaturesEnabled = aiFeaturesPreference && Boolean(assistantSettings.apiKey.trim())
   const [sendSelectionsImmediately, setSendSelectionsImmediately] = useState(false)
   const [immediateSelection, setImmediateSelection] = useState<ImmediateSelection | null>(null)
   const [immediateSendNotice, setImmediateSendNotice] = useState<string | null>(null)
@@ -763,9 +764,11 @@ function App({
   const saveErrorTimersRef = useRef(new Map<string, ReturnType<typeof setTimeout>>())
   const attachmentErrorDismissalTimersRef = useRef(new Map<string, number>())
   const saveQueuesRef = useRef(new Map<string, Promise<boolean>>())
+  const reopenRequestsRef = useRef(new Map<string, object>())
+  const pausedAutoSaveTabsRef = useRef(new Set<string>())
   const pdfMutationSerializersRef = useRef(new Map<string, () => Promise<Uint8Array>>())
   const pendingPdfBytesRef = useRef(new Map<string, Uint8Array>())
-  const [tabSaveStates, setTabSaveStates] = useState<Record<string, 'saving' | 'saved' | 'error'>>({})
+  const [tabSaveStates, setTabSaveStates] = useState<Record<string, 'saving' | 'saved' | 'error' | 'paused'>>({})
   const processedSuggestionMessagesRef = useRef(
     new Set<string>(
       [],
@@ -1001,6 +1004,12 @@ function App({
     openTabsRef.current = nextTabs
     setOpenTabs(nextTabs)
     const openTabIds = new Set(nextTabs.map((tab) => tab.id))
+    for (const tabId of pausedAutoSaveTabsRef.current) {
+      if (!openTabIds.has(tabId)) pausedAutoSaveTabsRef.current.delete(tabId)
+    }
+    for (const tabId of reopenRequestsRef.current.keys()) {
+      if (!openTabIds.has(tabId)) reopenRequestsRef.current.delete(tabId)
+    }
     setPersistedPdfRevisions((previous) => {
       const retained = Object.entries(previous).filter(([tabId]) => openTabIds.has(tabId))
       return retained.length === Object.keys(previous).length
@@ -1016,6 +1025,13 @@ function App({
       saveTimersRef.current.delete(tabId)
     }
   }, [])
+
+  const pauseAutoSaveForReopen = useCallback((tabId: string) => {
+    clearScheduledSave(tabId)
+    pausedAutoSaveTabsRef.current.add(tabId)
+    setTabSaveStates((previous) => ({ ...previous, [tabId]: 'paused' }))
+    setTabWarning('Could not reload this file while it has unsaved changes or is saving. Automatic saving is paused. Saving may overwrite changes made outside Writingi; save or close the document before reopening.')
+  }, [clearScheduledSave])
 
   const clearSaveError = useCallback((tabId: string) => {
     const timer = saveErrorTimersRef.current.get(tabId)
@@ -1652,6 +1668,7 @@ function App({
         pendingPdfBytesRef.current.delete(tabId)
       }
       if (didPersistLatestContent) {
+        if (pausedAutoSaveTabsRef.current.delete(tabId)) setTabWarning(null)
         updateOpenTabs((prev) => prev.map((candidate) => (
           candidate.id === tabId ? { ...candidate, isDirty: false } : candidate
         )))
@@ -1675,7 +1692,11 @@ function App({
   }, [activeWorkspaceFileAccess, clearSaveError, clearScheduledSave, showSaveError, updateOpenTabs, workspaceCapabilities.canSave])
 
   const scheduleSaveTab = useCallback((tabId: string) => {
-    if (!workspaceCapabilities.canSave) return
+    if (reopenRequestsRef.current.has(tabId)) {
+      pauseAutoSaveForReopen(tabId)
+      return
+    }
+    if (!workspaceCapabilities.canSave || pausedAutoSaveTabsRef.current.has(tabId)) return
 
     clearScheduledSave(tabId)
     setTabSaveStates((prev) => ({ ...prev, [tabId]: 'saving' }))
@@ -1683,7 +1704,7 @@ function App({
       saveTimersRef.current.delete(tabId)
       void handleSaveTab(tabId)
     }, 1_000))
-  }, [clearScheduledSave, handleSaveTab, workspaceCapabilities.canSave])
+  }, [clearScheduledSave, handleSaveTab, pauseAutoSaveForReopen, workspaceCapabilities.canSave])
 
   const handleSaveTabs = useCallback(async (tabIds: string[]) => {
     for (const tabId of tabIds) {
@@ -1860,6 +1881,58 @@ function App({
     }
   }, [tree, workspaceFileAccess])
 
+  const refreshOpenDocument = useCallback(async (tabId: string, fileAccess: WorkspaceFileAccess) => {
+    const request = {}
+    reopenRequestsRef.current.set(tabId, request)
+    const tab = openTabsRef.current.find((candidate) => candidate.id === tabId)
+    if (!tab) return
+    if (tab.isDirty || saveTimersRef.current.has(tabId) || saveQueuesRef.current.has(tabId)) {
+      pauseAutoSaveForReopen(tabId)
+      reopenRequestsRef.current.delete(tabId)
+      return
+    }
+    try {
+      let content: string | undefined
+      let pdfFile: File | undefined
+      if (tab.kind === 'pdf') {
+        if (!fileAccess.readBinaryFile || !tab.pdfFile) throw new Error('PDF reader is unavailable.')
+        const nextFile = await fileAccess.readBinaryFile(tabId)
+        // A browser File snapshot may become unreadable after an external edit.
+        const [previousBytes, nextBytes] = await Promise.all([
+          tab.pdfFile.arrayBuffer().catch(() => null),
+          nextFile.arrayBuffer(),
+        ])
+        const previous = previousBytes ? new Uint8Array(previousBytes) : null
+        const next = new Uint8Array(nextBytes)
+        if (!previous || previous.length !== next.length || previous.some((byte, index) => byte !== next[index])) {
+          pdfFile = nextFile
+        }
+      } else {
+        content = await fileAccess.readFile(tabId)
+      }
+      if (reopenRequestsRef.current.get(tabId) !== request) return
+      const current = openTabsRef.current.find((candidate) => candidate.id === tabId)
+      if (!current) return
+      if (current !== tab || current.isDirty || saveTimersRef.current.has(tabId) || saveQueuesRef.current.has(tabId)) {
+        if (current.isDirty || saveTimersRef.current.has(tabId) || saveQueuesRef.current.has(tabId)) pauseAutoSaveForReopen(tabId)
+        else setTabWarning('The document changed while it was being reloaded. Please reopen it again.')
+        return
+      }
+      if (pdfFile || (content !== undefined && content !== tab.content)) {
+        updateOpenTabs((tabs) => tabs.map((candidate) => candidate.id === tabId
+          ? { ...candidate, ...(pdfFile ? { pdfFile } : { content: content! }) }
+          : candidate))
+      }
+      setTabWarning(null)
+    } catch {
+      if (reopenRequestsRef.current.get(tabId) === request && openTabsRef.current.includes(tab)) {
+        setTabWarning(`Could not reload ${tab.name}. The open document has not been changed.`)
+      }
+    } finally {
+      if (reopenRequestsRef.current.get(tabId) === request) reopenRequestsRef.current.delete(tabId)
+    }
+  }, [pauseAutoSaveForReopen, updateOpenTabs])
+
   const addFileEntryToExplorer = useCallback(async (result: FileEntrySnapshot) => {
     const isLeavingSampleWorkspace = workspaceModeRef.current === 'sample'
     workspaceModeRef.current = 'real'
@@ -1909,6 +1982,7 @@ function App({
     )
     if (existingTab) {
       setActiveTabId(result.file.id)
+      await refreshOpenDocument(result.file.id, workspaceFileAccess)
       return
     }
     let newTab: OpenTab
@@ -1937,7 +2011,7 @@ function App({
     }
     updateOpenTabs((tabs) => openTabAsPreview(tabs, newTab))
     setActiveTabId(result.file.id)
-  }, [resetWorkspaceState, restorePanelViewAfterOnboarding, tree, updateOpenTabs, workspaceFileAccess])
+  }, [refreshOpenDocument, resetWorkspaceState, restorePanelViewAfterOnboarding, tree, updateOpenTabs, workspaceFileAccess])
 
   const handlePickFile = useCallback(async () => {
     if (!workspaceFileAccess.pickFile) {
@@ -2320,17 +2394,31 @@ function App({
   }, [activeTabId, didFinishInitialWorkspaceRestore, workspaceMode])
 
   const handleOpenFile = useCallback(
-    async (node: FileNode, openMode: OpenMode = 'preview') => {
+    async (node: FileNode, openMode: OpenMode = 'preview', refreshExisting = true) => {
       if (!isEditableFile(node.name) && !isPdfDocument(node.name)) {
         setTabWarning('Could not open the selected file.')
         return
+      }
+      const alreadyOpen = openTabsRef.current.find((tab) => tab.id === (node.documentId ?? node.id))
+      const resolvingRequest = refreshExisting && alreadyOpen ? {} : null
+      if (resolvingRequest && alreadyOpen) reopenRequestsRef.current.set(alreadyOpen.id, resolvingRequest)
+      if (refreshExisting && alreadyOpen && (alreadyOpen.isDirty || saveTimersRef.current.has(alreadyOpen.id))) {
+        pauseAutoSaveForReopen(alreadyOpen.id)
       }
       let document = node
       try {
         document = await activeWorkspaceFileAccess.resolveDocument?.(node.id) ?? node
       } catch {
+        if (alreadyOpen && resolvingRequest) {
+          if (reopenRequestsRef.current.get(alreadyOpen.id) !== resolvingRequest) return
+          reopenRequestsRef.current.delete(alreadyOpen.id)
+        }
         setTabWarning('Could not open the selected file.')
         return
+      }
+      if (alreadyOpen && resolvingRequest) {
+        if (reopenRequestsRef.current.get(alreadyOpen.id) !== resolvingRequest) return
+        reopenRequestsRef.current.delete(alreadyOpen.id)
       }
       const existing = openTabsRef.current.find((tab) => tab.id === document.id)
       if (existing) {
@@ -2341,7 +2429,11 @@ function App({
         }
         setActiveTabId(existing.id)
         refreshDocumentViews()
-        setTabWarning(null)
+        if (refreshExisting) {
+          await refreshOpenDocument(existing.id, activeWorkspaceFileAccess)
+        } else {
+          setTabWarning(null)
+        }
         return
       }
       try {
@@ -2386,7 +2478,7 @@ function App({
         setTabWarning('Could not open the selected file.')
       }
     },
-    [activeWorkspaceFileAccess, handleRefreshWorkspace, refreshDocumentViews, removeFileEntryFromExplorer, updateOpenTabs],
+    [activeWorkspaceFileAccess, handleRefreshWorkspace, pauseAutoSaveForReopen, refreshDocumentViews, refreshOpenDocument, removeFileEntryFromExplorer, updateOpenTabs],
   )
 
   const getChatAttachmentTooltipPath = useCallback((documentId: string) => (
@@ -2401,7 +2493,7 @@ function App({
       id: documentId,
       name: fileLookup.get(documentId) ?? documentId.split('/').at(-1) ?? documentId,
       kind: 'file',
-    }, openMode)
+    }, openMode, false)
   }, [fileLookup, handleOpenFile])
 
   const handleOpenPdfHighlight = useCallback((documentId: string, highlightId: string, pageNumber: number) => {
@@ -2410,7 +2502,7 @@ function App({
         id: documentId,
         name: fileLookup.get(documentId) ?? documentId.split('/').at(-1) ?? documentId,
         kind: 'file',
-      })
+      }, 'preview', false)
       if (openTabsRef.current.some((tab) => tab.id === documentId && tab.kind === 'pdf')) {
         setPdfHighlightNavigation({ documentId, highlightId, pageNumber, requestId: globalThis.crypto.randomUUID() })
       }
@@ -3290,7 +3382,7 @@ function App({
       return
     }
 
-    setIsAiFeaturesEnabled((current) => {
+    setAiFeaturesPreference((current) => {
       const next = !current
       saveAiFeaturesEnabled(next)
       return next

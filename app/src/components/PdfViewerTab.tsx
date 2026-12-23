@@ -1928,12 +1928,12 @@ export function PdfViewerTab({
           </div>
           <label className="pdf-page-input">
             <span className="sr-only">PDF page</span>
-            <input type="number" aria-label="PDF page" min={1} max={pageCount || undefined} value={pageInput} onChange={(event) => setPageInput(event.target.value)} onKeyDown={(event) => {
-              if (event.key !== 'Enter') return
+            <input type="number" aria-label="PDF page" min={1} max={pageCount || undefined} value={pageInput} onChange={(event) => setPageInput(event.target.value)} onFocus={(event) => event.currentTarget.select()} onBlur={(event) => {
               const requestedPage = Number(event.currentTarget.value)
               if (Number.isInteger(requestedPage) && requestedPage >= 1 && requestedPage <= pageCount) navigateTo(requestedPage)
               else setPageInput(String(currentPage))
-              event.currentTarget.blur()
+            }} onKeyDown={(event) => {
+              if (event.key === 'Enter') event.currentTarget.blur()
             }} />
             <span>/ {pageCount || '—'}</span>
           </label>
