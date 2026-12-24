@@ -298,8 +298,8 @@ const ChatMessageText = () => {
         />
       </div>
       <MessagePartPrimitive.InProgress>
-        <span className="chat-streaming-indicator" aria-label="Assistant response is streaming">
-          ...
+        <span className="chat-streaming-indicator" role="status" aria-label="Assistant response is streaming">
+          <span aria-hidden="true" /><span aria-hidden="true" /><span aria-hidden="true" />
         </span>
       </MessagePartPrimitive.InProgress>
     </>
@@ -427,9 +427,11 @@ const ChatMessageContent = ({
   onOpenPdfHighlight?: (documentId: string, highlightId: string, pageNumber: number) => void
 }) => (
   <div className="chat-content">
-    <MessagePrimitive.GroupedParts groupBy={groupChatAttachmentParts} indicator="never">
+    <MessagePrimitive.GroupedParts groupBy={groupChatAttachmentParts} indicator="empty">
       {({ part, children }) => {
         switch (part.type) {
+          case 'indicator':
+            return <span className="chat-thinking-status" role="status"><span aria-hidden="true" />Thinking…</span>
           case CHAT_ATTACHMENT_PART_GROUP:
             return <div className="chat-history-attachments" aria-label="Message attachments">{children}</div>
           case 'text':

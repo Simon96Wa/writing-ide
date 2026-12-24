@@ -590,6 +590,35 @@ describe('ChatPanel', () => {
     expect(screen.queryByText(/suggestion/)).not.toBeInTheDocument()
   })
 
+  it('shows processing and streaming indicators at the appropriate stages of a response', async () => {
+    const user = userEvent.setup()
+    let startResponse!: () => void
+    let finishResponse!: () => void
+    const responseStarted = new Promise<void>((resolve) => { startResponse = resolve })
+    const responseFinished = new Promise<void>((resolve) => { finishResponse = resolve })
+    const adapter: ChatModelAdapter = {
+      async *run() {
+        await responseStarted
+        yield { content: [{ type: 'text', text: 'An answer.' }] }
+        await responseFinished
+      },
+    }
+    renderChatPanel({ adapter })
+
+    await user.type(screen.getByRole('textbox', { name: /chat input/i }), 'A question')
+    await user.click(screen.getByRole('button', { name: 'Send' }))
+    expect(await screen.findByText('Thinking…')).toBeInTheDocument()
+    expect(screen.queryByLabelText('Assistant response is streaming')).not.toBeInTheDocument()
+
+    startResponse()
+    expect(await screen.findByLabelText('Assistant response is streaming')).toBeInTheDocument()
+    expect(screen.queryByText('Thinking…')).not.toBeInTheDocument()
+
+    finishResponse()
+    await waitFor(() => expect(screen.queryByLabelText('Assistant response is streaming')).not.toBeInTheDocument())
+    expect(await screen.findByText('An answer.')).toBeInTheDocument()
+  })
+
   it('renders assistant Markdown through the standard streaming Markdown surface', async () => {
     renderChatPanel({
       messages: [
