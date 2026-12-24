@@ -200,7 +200,7 @@ describe('Explorer semantic model', () => {
     })).toBe(false)
   })
 
-  it('limits Favorites to writable text files, never folders, placeholders, or sample entries', () => {
+  it('limits Favorites to supported files, never folders, placeholders, or sample entries', () => {
     expect(isExplorerFavoriteEligible({
       name: 'readme.md',
       isFolder: false,
@@ -210,7 +210,8 @@ describe('Explorer semantic model', () => {
       name: 'reference.pdf',
       isFolder: false,
       canFavorite: true,
-    })).toBe(false)
+    })).toBe(true)
+    expect(isExplorerFavoriteEligible({ name: 'image.png', isFolder: false, canFavorite: true })).toBe(false)
     expect(isExplorerFavoriteEligible({
       name: 'drafts',
       isFolder: true,

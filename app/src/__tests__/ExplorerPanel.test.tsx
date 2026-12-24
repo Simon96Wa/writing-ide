@@ -168,15 +168,34 @@ describe('ExplorerPanel adapter', () => {
     expect(screen.getByRole('tree', { name: 'Directories' })).toBeInTheDocument()
   })
 
-  it('shows a PDF attachment checkbox on hover without offering a Favorite control', () => {
-    renderExplorer()
+  it('offers both attachment and Favorite controls for a PDF', () => {
+    const onToggleFavorite = vi.fn()
+    renderExplorer({ onToggleFavorite })
 
     fireEvent.mouseEnter(screen.getByRole('button', { name: 'reference.pdf' }))
 
     const checkbox = screen.getByRole('checkbox', { name: 'Attach reference.pdf to chat' })
     expect(checkbox.closest('.explorer-tree-item-content'))
       .toHaveClass('explorer-tree-item-content--checkbox-visible')
-    expect(screen.queryByRole('button', { name: /reference\.pdf.*Favorites/ })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Add reference.pdf to Favorites' }))
+    expect(onToggleFavorite).toHaveBeenCalledWith(project.children[1])
+    fireEvent.contextMenu(screen.getByRole('button', { name: 'reference.pdf' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Add to Favorites' }))
+    expect(onToggleFavorite).toHaveBeenCalledTimes(2)
+  })
+
+  it('offers Favorites in the context menu of a PDF File Entry', () => {
+    const pdf = project.children[1] as FileNode
+    const onToggleFavorite = vi.fn()
+    renderExplorer({
+      tree: deriveExplorerTree(createExplorerWorkingSet({ fileEntries: [pdf] })),
+      fileEntryIds: [pdf.id],
+      onToggleFavorite,
+    })
+
+    fireEvent.contextMenu(screen.getByRole('button', { name: 'reference.pdf' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Add to Favorites' }))
+    expect(onToggleFavorite).toHaveBeenCalledWith(pdf)
   })
 
   it('delegates folder attachment cascade to the existing checked-tree boundary', () => {
@@ -342,7 +361,7 @@ describe('ExplorerPanel adapter', () => {
     expect(getTreeRow(expectedName).querySelector(`.tree-file-icon-${icon === 'folder' ? 'folder-open' : icon}`)).toBeInTheDocument()
   })
 
-  it('renders and invokes a representative Favorite shortcut without offering one for PDFs', () => {
+  it('renders and invokes a representative Favorite shortcut', () => {
     const favorite = project.children[0] as FileNode
     const onOpenFavorite = vi.fn()
     const onToggleFavorite = vi.fn()
@@ -357,7 +376,7 @@ describe('ExplorerPanel adapter', () => {
     expect(onOpenFavorite).toHaveBeenLastCalledWith(favorite, 'locked')
     fireEvent.click(screen.getByRole('button', { name: 'Remove draft.md from Favorites' }))
     expect(onToggleFavorite).toHaveBeenCalledWith(favorite)
-    expect(screen.queryByRole('button', { name: /reference\.pdf.*Favorites/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Add reference.pdf to Favorites' })).toBeInTheDocument()
   })
 
   it('surfaces a create failure from the Directories whitespace context menu and cleans up the temporary row', async () => {

@@ -3590,6 +3590,8 @@ function App({
                   onCloseTab={handleRequestCloseTab}
                   onCloseOtherTabs={handleRequestCloseOtherTabs}
                   onCloseAllTabs={handleRequestCloseAllTabs}
+                  favorites={favorites}
+                  onToggleFavorite={workspaceMode === 'real' ? handleToggleFavorite : undefined}
                   onCancelCloseTabs={handleCancelCloseTabs}
                   onDiscardAndCloseTabs={() => void getDocumentDepartureController().discard()}
                   onSaveTab={handleSaveTab}

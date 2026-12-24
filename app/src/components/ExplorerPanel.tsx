@@ -1857,6 +1857,7 @@ export function ExplorerPanel({
                             type="button"
                             className="explorer-file-entry-close"
                             aria-label={`Close ${item.data.name}`}
+                            data-tooltip="Close File"
                             onClick={(event) => {
                               event.preventDefault()
                               event.stopPropagation()

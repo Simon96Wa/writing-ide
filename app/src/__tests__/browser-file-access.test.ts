@@ -486,6 +486,31 @@ describe('BrowserWorkspaceFileAccess', () => {
     await expect(access.restoreFileEntries()).resolves.toEqual([])
   })
 
+  it.each(['outline.md', 'reference.pdf'])('retains the Document identity when a Directory %s is repeatedly favorited', async (name) => {
+    const fileHandle = createFileHandle(name, 'Document')
+    fileHandle.queryPermission = vi.fn().mockResolvedValue('granted')
+    const directoryHandle = createDirectoryHandle('drafts', [[name, fileHandle]])
+    Object.defineProperty(window, 'showDirectoryPicker', {
+      value: vi.fn().mockResolvedValue(directoryHandle),
+      writable: true,
+    })
+
+    const access = new BrowserWorkspaceFileAccess()
+    const { tree } = await access.pickWorkspace()
+    const path = `drafts/${name}`
+    const document = await access.resolveDocument(path)
+    expect(tree.children[0]).toMatchObject({ documentId: document.id })
+
+    expect((await access.addFavorite(document.id)).id).toBe(document.id)
+    await access.removeFavorite(document.id)
+    expect(await access.restoreFavorites()).toEqual([])
+    expect((await access.resolveDocument(path)).id).toBe(document.id)
+    expect((await access.addFavorite(document.id)).id).toBe(document.id)
+    expect(await access.restoreFavorites()).toMatchObject([{ id: document.id }])
+    expect(tree.children[0]).toMatchObject({ documentId: document.id })
+    await expect(access.readBinaryFile(document.id)).resolves.toMatchObject({ name })
+  })
+
   it('retains every Document when a Directory checkbox resolves multiple files together', async () => {
     const firstHandle = createFileHandle('first.md', 'First')
     const secondHandle = createFileHandle('second.md', 'Second')
@@ -582,19 +607,19 @@ describe('BrowserWorkspaceFileAccess', () => {
     expect(access.hasNode('drafts/outline.md')).toBe(false)
   })
 
-  it('keeps a Favorite independently after its File Entry closes and opens it again', async () => {
-    const fileHandle = createFileHandle('draft.md', 'Favorite document')
+  it.each(['draft.md', 'reference.pdf'])('keeps a %s Favorite independently after its File Entry closes and opens it again', async (name) => {
+    const fileHandle = createFileHandle(name, 'Favorite document')
     fileHandle.queryPermission = vi.fn().mockResolvedValue('granted')
     const access = new BrowserWorkspaceFileAccess()
 
     const opened = await access.openFileHandle(fileHandle)
     await expect(access.addFavorite(opened.file.id)).resolves.toMatchObject({
-      id: opened.file.id, name: 'draft.md', kind: 'file',
+      id: opened.file.id, name, kind: 'file',
     })
     await access.removeFileEntry(opened.file.id)
 
     await expect(access.openFavorite(opened.file.id)).resolves.toMatchObject({
-      file: { id: opened.file.id, name: 'draft.md', kind: 'file' },
+      file: { id: opened.file.id, name, kind: 'file' },
       isExisting: false,
     })
     expect(mockStoreDocuments).toHaveBeenLastCalledWith([

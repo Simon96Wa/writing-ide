@@ -4,7 +4,7 @@ import {
   DIRECTORY_COLLECTION_ID,
   FILE_COLLECTION_ID,
 } from './explorer-working-set'
-import { isEditableFile } from './constants'
+import { isSupportedFile } from './constants'
 
 const WINDOWS_INVALID_NAME_CHARACTERS = /[<>:"\\|?*]/g
 
@@ -107,14 +107,14 @@ type ExplorerFavoriteEligibility = {
   canFavorite: boolean
 }
 
-/** Favorites are writable-document shortcuts, never tree containers or temporary rows. */
+/** Favorites are supported-document shortcuts, never tree containers or temporary rows. */
 export const isExplorerFavoriteEligible = ({
   name,
   isFolder,
   isPlaceholder = false,
   canFavorite,
 }: ExplorerFavoriteEligibility): boolean =>
-  canFavorite && !isFolder && !isPlaceholder && isEditableFile(name)
+  canFavorite && !isFolder && !isPlaceholder && isSupportedFile(name)
 
 export const findExplorerNodeById = (node: TreeNode, id: string): TreeNode | null => {
   if (node.id === id) {

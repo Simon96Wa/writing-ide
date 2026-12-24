@@ -12,6 +12,8 @@ import StarterKit from '@tiptap/starter-kit'
 import { TableOfContents, type TableOfContentData, type TableOfContentDataItem } from '@tiptap/extension-table-of-contents'
 import { Markdown } from '@tiptap/markdown'
 import type { OpenTab } from '../types/editor'
+import type { FileNode } from '../types/file-system'
+import { isExplorerFavoriteEligible } from '../utils/explorer-semantic-model'
 import { PromptBuilder } from './PromptBuilder'
 import type { PrioritizedPdfHighlight } from '../types/chat'
 import { PdfViewerTab } from './PdfViewerTab'
@@ -2462,6 +2464,8 @@ type EditorPanelProps = {
   onCloseTab: (tabId: string) => void
   onCloseOtherTabs?: (tabId: string) => void
   onCloseAllTabs?: (tabId: string) => void
+  favorites?: FileNode[]
+  onToggleFavorite?: (file: FileNode) => void
   onCancelCloseTabs?: () => void
   onCancelCloseTab?: () => void
   onDiscardAndCloseTabs?: () => void
@@ -2571,6 +2575,8 @@ export function EditorPanel({
   onCloseTab,
   onCloseOtherTabs = () => undefined,
   onCloseAllTabs = () => undefined,
+  favorites = [],
+  onToggleFavorite,
   onCancelCloseTabs,
   onCancelCloseTab,
   onDiscardAndCloseTabs,
@@ -2739,11 +2745,24 @@ export function EditorPanel({
           }
     : null
 
+  const contextMenuTab = openTabs.find((tab) => tab.id === tabContextMenu?.tabId)
   const tabContextMenuActions: ContextMenuAction[] = tabContextMenu
     ? [
       { id: 'close', label: 'Close', onSelect: () => handleTabClose(tabContextMenu.tabId) },
       { id: 'close-others', label: 'Close Others', onSelect: () => handleCloseOthers(tabContextMenu.tabId) },
       { id: 'close-all', label: 'Close All', onSelect: () => handleCloseAll(tabContextMenu.tabId) },
+      ...(contextMenuTab && contextMenuTab.kind !== 'prompt-builder' && isExplorerFavoriteEligible({
+        name: contextMenuTab.name,
+        isFolder: false,
+        isPlaceholder: false,
+        canFavorite: Boolean(onToggleFavorite),
+      }) ? [{
+        id: 'toggle-favorite',
+        label: favorites.some((favorite) => (favorite.documentId ?? favorite.id) === contextMenuTab.id)
+          ? 'Remove from Favorites'
+          : 'Add to Favorites',
+        onSelect: () => onToggleFavorite?.({ id: contextMenuTab.id, name: contextMenuTab.name, kind: 'file' }),
+      }] : []),
     ]
     : []
 

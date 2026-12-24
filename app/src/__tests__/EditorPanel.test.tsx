@@ -3530,6 +3530,36 @@ describe('EditorPanel tab state', () => {
     expect(onCloseAllTabs).toHaveBeenCalledWith('tab-2')
   })
 
+  it.each(['text', 'pdf'] as const)('toggles Favorites for the selected %s tab and reflects the current Favorite status', async (kind) => {
+    const user = userEvent.setup()
+    const onToggleFavorite = vi.fn()
+    const tab = { ...createSecondOpenTab('Preview note'), kind, name: kind === 'pdf' ? 'notes.pdf' : 'notes.md' }
+    const renderPanel = (favorites: { id: string, documentId?: string, name: string, kind: 'file' }[]) => (
+      <EditorPanel
+        openTabs={[createOpenTab('Pinned draft'), tab]}
+        activeTabId="tab-1"
+        tabWarning={null}
+        pdfWarning={null}
+        panelSize={50}
+        onCloseTab={() => undefined}
+        onSelectTab={() => undefined}
+        onContentChange={() => undefined}
+        favorites={favorites}
+        onToggleFavorite={onToggleFavorite}
+      />
+    )
+    const { rerender } = render(renderPanel([]))
+
+    fireEvent.contextMenu(screen.getByRole('tab', { name: tab.name }))
+    await user.click(screen.getByRole('menuitem', { name: 'Add to Favorites' }))
+    expect(onToggleFavorite).toHaveBeenCalledWith({ id: tab.id, name: tab.name, kind: 'file' })
+
+    rerender(renderPanel([{ id: 'other-reference', documentId: tab.id, name: tab.name, kind: 'file' }]))
+    fireEvent.contextMenu(screen.getByRole('tab', { name: tab.name }))
+    await user.click(screen.getByRole('menuitem', { name: 'Remove from Favorites' }))
+    expect(onToggleFavorite).toHaveBeenCalledTimes(2)
+  })
+
   it('renders a multi-tab unsaved close confirmation with close-others copy', () => {
     render(
       <EditorPanel
