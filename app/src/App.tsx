@@ -702,6 +702,8 @@ function App({
   const [activeTabId, setActiveTabId] = useState<string | null>(() => loadActiveTab())
   const [checkedFiles, setCheckedFiles] = useState<Set<string>>(() => new Set())
   const [didFinishInitialWorkspaceRestore, setDidFinishInitialWorkspaceRestore] = useState(false)
+  const [editorSplitResetVersion, setEditorSplitResetVersion] = useState(0)
+  const [restoredDocumentIds, setRestoredDocumentIds] = useState<Record<string, string>>({})
   const [tabWarning, setTabWarning] = useState<string | null>(null)
   const [pendingDocumentDeparture, setPendingDocumentDeparture] =
     useState<PendingDocumentDeparture<DocumentDepartureContext> | null>(null)
@@ -1154,6 +1156,7 @@ function App({
       storedOpenTabsRef.current = storedTabs
       const storedActiveTabId = loadActiveTab()
       const restoredTabs: OpenTab[] = []
+      const restoredIds: Record<string, string> = {}
       const resolvePersistedDocumentId = async (reference: string): Promise<string> => {
         try {
           return await workspaceFileAccess.resolveDocumentId?.(reference) ?? reference
@@ -1167,6 +1170,7 @@ function App({
       for (const tab of storedTabs) {
         try {
           const documentId = await resolvePersistedDocumentId(tab.id)
+          restoredIds[tab.id] = documentId
           if (restoredTabs.some((restored) => restored.id === documentId)) continue
           if (isPdfDocument(tab.name)) {
             const pdfFile = await workspaceFileAccess.readBinaryFile?.(documentId)
@@ -1205,6 +1209,7 @@ function App({
       setWorkspaceMode('real')
       setExplorerWorkingSet(restoredWorkingSet)
       setFavorites(restoredFavorites)
+      setRestoredDocumentIds(restoredIds)
       if (isMigratingLegacyWorkspace) {
         clearWorkspaceRoot()
       }
@@ -1486,6 +1491,7 @@ function App({
 
   const resetPanelLayout = useCallback(() => {
     applyPanelEvent({ type: 'reset-layout' })
+    setEditorSplitResetVersion((version) => version + 1)
   }, [applyPanelEvent])
 
   const showAllPanels = useCallback(() => {
@@ -3471,6 +3477,9 @@ function App({
                 <EditorPanel
                   openTabs={openTabs}
                   activeTabId={activeTabId}
+                  persistSplitLayout={workspaceMode === 'real'}
+                  splitResetVersion={editorSplitResetVersion}
+                  restoredDocumentIds={restoredDocumentIds}
                   isInitialWorkspaceRestorePending={!didFinishInitialWorkspaceRestore}
                   isReadOnly={workspaceCapabilities.readOnly}
                   readOnlyNotice={

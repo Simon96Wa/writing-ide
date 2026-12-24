@@ -11,7 +11,9 @@ import { Table, TableCell, TableHeader, TableRow } from '@tiptap/extension-table
 import StarterKit from '@tiptap/starter-kit'
 import { TableOfContents, type TableOfContentData, type TableOfContentDataItem } from '@tiptap/extension-table-of-contents'
 import { Markdown } from '@tiptap/markdown'
+import { Group, Panel, Separator, type GroupImperativeHandle } from 'react-resizable-panels'
 import type { OpenTab } from '../types/editor'
+import { loadEditorSplit, saveEditorSplit } from '../types/layout'
 import type { FileNode } from '../types/file-system'
 import { isExplorerFavoriteEligible } from '../utils/explorer-semantic-model'
 import { PromptBuilder } from './PromptBuilder'
@@ -178,6 +180,7 @@ function EditorTabButton({ tab, isActive, onClick, onDoubleClick, onKeyDown }: E
     <button
       type="button"
       role="tab"
+      data-tab-id={tab.id}
       aria-selected={isActive}
       className="tab-button"
       data-tooltip={hasTruncatedLabel ? tab.name : undefined}
@@ -2478,6 +2481,9 @@ const TabEditor = ({
 type EditorPanelProps = {
   openTabs: OpenTab[]
   activeTabId: string | null
+  persistSplitLayout?: boolean
+  splitResetVersion?: number
+  restoredDocumentIds?: Readonly<Record<string, string>>
   /** True only while the app settles its first local workspace restoration. */
   isInitialWorkspaceRestorePending?: boolean
   isReadOnly?: boolean
@@ -2590,6 +2596,9 @@ export function EditorConfirmDialog({
 export function EditorPanel({
   openTabs,
   activeTabId,
+  persistSplitLayout = false,
+  splitResetVersion = 0,
+  restoredDocumentIds,
   isInitialWorkspaceRestorePending = false,
   isReadOnly = false,
   readOnlyNotice = null,
@@ -2639,6 +2648,11 @@ export function EditorPanel({
   onOpenSettings,
 }: EditorPanelProps) {
   const editorMapRef = useRef(new Map<string, Editor>())
+  const panelRef = useRef<HTMLElement | null>(null)
+  const splitGroupRef = useRef<GroupImperativeHandle | null>(null)
+  const previousSplitResetVersion = useRef(splitResetVersion)
+  const focusTabAfterMoveRef = useRef<string | null>(null)
+  const focusAfterCloseRef = useRef<string | null>(null)
   const sourceTarget = useMemo(() => {
     if (!sourceNavigation) return null
     const { source, requestId } = sourceNavigation
@@ -2649,10 +2663,90 @@ export function EditorPanel({
   }, [sourceNavigation])
   const [activeEditor, setActiveEditor] = useState<Editor | null>(null)
   const [tabContextMenu, setTabContextMenu] = useState<TabContextMenuState | null>(null)
+  const [initialSplit] = useState(() => persistSplitLayout ? loadEditorSplit() : null)
+  const [rightTabIds, setRightTabIds] = useState<string[]>(initialSplit?.rightTabIds ?? [])
+  const [leftActiveTabId, setLeftActiveTabId] = useState<string | null>(initialSplit?.leftActiveTabId ?? activeTabId)
+  const [rightActiveTabId, setRightActiveTabId] = useState<string | null>(initialSplit?.rightActiveTabId ?? null)
+  const [splitWidth, setSplitWidth] = useState(initialSplit?.leftWidth ?? 50)
+  const [savedSplitWidth, setSavedSplitWidth] = useState(initialSplit?.leftWidth ?? 50)
+  const previousPersistenceScope = useRef(persistSplitLayout)
+  const rightTabs = openTabs.filter((tab) => rightTabIds.includes(tab.id))
+  const leftTabs = openTabs.filter((tab) => !rightTabIds.includes(tab.id))
+  const split = rightTabs.length > 0 && leftTabs.length > 0
+  const selectedLeft = leftTabs.some((tab) => tab.id === activeTabId) ? activeTabId : leftTabs.some((tab) => tab.id === leftActiveTabId) ? leftActiveTabId : leftTabs[0]?.id ?? null
+  const selectedRight = rightTabs.some((tab) => tab.id === activeTabId) ? activeTabId : rightTabs.some((tab) => tab.id === rightActiveTabId) ? rightActiveTabId : rightTabs[0]?.id ?? null
+  useLayoutEffect(() => {
+    const tabId = focusTabAfterMoveRef.current
+    if (!tabId) return
+    const tabButton = Array.from(panelRef.current?.querySelectorAll<HTMLButtonElement>('[role="tab"]') ?? [])
+      .find((button) => button.dataset.tabId === tabId)
+    if (tabButton) {
+      focusTabAfterMoveRef.current = null
+      tabButton.focus()
+    }
+  }, [rightTabIds, openTabs])
+  useLayoutEffect(() => {
+    const closedTabId = focusAfterCloseRef.current
+    if (!closedTabId || openTabs.some((tab) => tab.id === closedTabId)) return
+    focusAfterCloseRef.current = null
+    const buttons = Array.from(panelRef.current?.querySelectorAll<HTMLButtonElement>('[role="tab"]') ?? [])
+    const target = buttons.find((button) => button.dataset.tabId === activeTabId) ?? buttons[0] ?? panelRef.current
+    target?.focus()
+  }, [openTabs, activeTabId])
+  useEffect(() => {
+    if (!restoredDocumentIds) return
+    setRightTabIds((ids) => ids.map((id) => restoredDocumentIds[id] ?? id))
+    setLeftActiveTabId((id) => id ? restoredDocumentIds[id] ?? id : null)
+    setRightActiveTabId((id) => id ? restoredDocumentIds[id] ?? id : null)
+  }, [restoredDocumentIds])
+  useEffect(() => {
+    if (previousSplitResetVersion.current === splitResetVersion) return
+    previousSplitResetVersion.current = splitResetVersion
+    splitGroupRef.current?.setLayout({ 'editor-left': 50, 'editor-right': 50 })
+    setSplitWidth(50)
+    setSavedSplitWidth(50)
+  }, [splitResetVersion])
+  useEffect(() => {
+    if (!activeTabId) return
+    if (rightTabIds.includes(activeTabId)) setRightActiveTabId(activeTabId)
+    else setLeftActiveTabId(activeTabId)
+  }, [activeTabId, rightTabIds])
+  useEffect(() => {
+    if (isInitialWorkspaceRestorePending) return
+    setRightTabIds((ids) => {
+      const current = ids.filter((id) => openTabs.some((tab) => tab.id === id))
+      const normalized = current.length === openTabs.length ? [] : current
+      return normalized.length === ids.length && normalized.every((id, index) => id === ids[index]) ? ids : normalized
+    })
+  }, [isInitialWorkspaceRestorePending, openTabs, rightTabIds])
+  useEffect(() => {
+    if (previousPersistenceScope.current !== persistSplitLayout) {
+      previousPersistenceScope.current = persistSplitLayout
+      const restored = persistSplitLayout ? loadEditorSplit() : null
+      setRightTabIds(restored?.rightTabIds.map((id) => restoredDocumentIds?.[id] ?? id) ?? [])
+      setLeftActiveTabId(restored?.leftActiveTabId ? restoredDocumentIds?.[restored.leftActiveTabId] ?? restored.leftActiveTabId : activeTabId)
+      setRightActiveTabId(restored?.rightActiveTabId ? restoredDocumentIds?.[restored.rightActiveTabId] ?? restored.rightActiveTabId : null)
+      setSplitWidth(restored?.leftWidth ?? 50)
+      setSavedSplitWidth(restored?.leftWidth ?? 50)
+      return
+    }
+    if (!persistSplitLayout || isInitialWorkspaceRestorePending) return
+    saveEditorSplit({
+      rightTabIds: rightTabIds.filter((id) => openTabs.some((tab) => tab.id === id)),
+      leftActiveTabId: selectedLeft,
+      rightActiveTabId: selectedRight,
+      leftWidth: savedSplitWidth,
+    })
+  }, [persistSplitLayout, isInitialWorkspaceRestorePending, openTabs, rightTabIds, selectedLeft, selectedRight, savedSplitWidth, activeTabId, restoredDocumentIds])
   const suggestionState = useSyncExternalStore(suggestionStore.subscribe, suggestionStore.getState)
   const resolvedCloseConfirmState = closeConfirmState
     ?? (closeConfirmTab ? { action: 'close-tab' as const, tabs: [closeConfirmTab] } : null)
-  const handleCancelClose = onCancelCloseTabs ?? onCancelCloseTab ?? (() => undefined)
+  const handleCancelClose = () => {
+    focusTabAfterMoveRef.current = null
+    focusAfterCloseRef.current = null
+    const cancelClose = onCancelCloseTabs ?? onCancelCloseTab
+    cancelClose?.()
+  }
   const handleDiscardClose = onDiscardAndCloseTabs
     ?? (closeConfirmTab && onDiscardAndCloseTab
       ? () => onDiscardAndCloseTab(closeConfirmTab.id)
@@ -2723,6 +2817,9 @@ export function EditorPanel({
 
   const handleTabClose = (tabId: string) => {
     closeTabContextMenu()
+    if (split && (rightTabIds.includes(tabId) ? rightTabs : leftTabs).length === 1) {
+      focusAfterCloseRef.current = tabId
+    }
     onCloseTab(tabId)
   }
 
@@ -2752,11 +2849,13 @@ export function EditorPanel({
 
   const handleCloseOthers = (tabId: string) => {
     closeTabContextMenu()
+    if (split) focusTabAfterMoveRef.current = tabId
     onCloseOtherTabs(tabId)
   }
 
   const handleCloseAll = (tabId: string) => {
     closeTabContextMenu()
+    if (split) focusAfterCloseRef.current = tabId
     onCloseAllTabs(tabId)
   }
 
@@ -2785,6 +2884,24 @@ export function EditorPanel({
       { id: 'close', label: 'Close', onSelect: () => handleTabClose(tabContextMenu.tabId) },
       { id: 'close-others', label: 'Close Others', onSelect: () => handleCloseOthers(tabContextMenu.tabId) },
       { id: 'close-all', label: 'Close All', onSelect: () => handleCloseAll(tabContextMenu.tabId) },
+      ...(openTabs.length > 1 ? [{
+        id: 'move-group',
+        label: split ? 'Move to other group' : 'Move to new group',
+        onSelect: () => {
+          const tabId = tabContextMenu.tabId
+          focusTabAfterMoveRef.current = tabId
+          if (rightTabIds.includes(tabId)) {
+            setRightTabIds((ids) => ids.filter((id) => id !== tabId))
+            setLeftActiveTabId(tabId)
+          } else {
+            setRightTabIds((ids) => [...ids, tabId])
+            setRightActiveTabId(tabId)
+          }
+          onLockTab?.(tabId)
+          onSelectTab(tabId)
+          closeTabContextMenu()
+        },
+      }] : []),
       ...(contextMenuTab && contextMenuTab.kind !== 'prompt-builder' && isExplorerFavoriteEligible({
         name: contextMenuTab.name,
         isFolder: false,
@@ -2802,11 +2919,27 @@ export function EditorPanel({
 
   return (
     <section
-      className="panel panel--editor"
+      ref={panelRef}
+      tabIndex={-1}
+      className={`panel panel--editor${split ? ' panel--editor-split' : ''}`}
       data-testid="panel-editor"
       data-panel-size={panelSize}
       aria-busy={isInitialWorkspaceRestorePending ? 'true' : 'false'}
     >
+      {split ? (
+        <Group
+          className="editor-split-resize"
+          orientation="horizontal"
+          groupRef={splitGroupRef}
+          defaultLayout={{ 'editor-left': savedSplitWidth, 'editor-right': 100 - savedSplitWidth }}
+          onLayoutChange={(layout) => setSplitWidth(layout['editor-left'])}
+          onLayoutChanged={(layout) => setSavedSplitWidth(layout['editor-left'])}
+        >
+          <Panel id="editor-left" minSize="15%" />
+          <Separator className="panel-handle editor-split-handle" aria-label="Resize document groups" />
+          <Panel id="editor-right" minSize="15%" />
+        </Group>
+      ) : null}
       <div className="editor-chrome">
         <div className="panel-header panel-header--editor">
           {isInitialWorkspaceRestorePending ? (
@@ -2815,9 +2948,11 @@ export function EditorPanel({
               <span className="workspace-restoration-tab workspace-restoration-tab--short" />
             </div>
           ) : openTabs.length ? (
-            <div className="editor-tabs" role="tablist" aria-label="Open tabs">
-              {openTabs.map((tab) => {
-                const isActive = tab.id === activeTabId
+            <div className="editor-tab-groups">
+              {(split ? [leftTabs, rightTabs] : [openTabs]).map((tabs, groupIndex) => (
+            <div key={groupIndex} className="editor-tabs" role="tablist" aria-label={split ? (groupIndex === 0 ? 'Left group tabs' : 'Right group tabs') : 'Open tabs'} style={split ? { flex: `0 0 ${groupIndex === 0 ? splitWidth : 100 - splitWidth}%` } : undefined}>
+              {tabs.map((tab) => {
+                const isActive = split ? tab.id === (groupIndex === 0 ? selectedLeft : selectedRight) : tab.id === activeTabId
                 const isPreview = !tab.isPinned
                 return (
                   <div
@@ -2846,6 +2981,8 @@ export function EditorPanel({
                   </div>
                 )
               })}
+            </div>
+              ))}
             </div>
           ) : (
             <div className="editor-tabs editor-tabs--empty" aria-hidden="true" />
@@ -2883,7 +3020,7 @@ export function EditorPanel({
             {readOnlyNotice}
           </div>
         ) : null}
-        <div className="editor-stack">
+        <div className={`editor-stack${split ? ' editor-stack--split' : ''}`}>
           {isInitialWorkspaceRestorePending ? (
             <div
               className="workspace-restoration-placeholder workspace-restoration-placeholder--editor"
@@ -2901,14 +3038,24 @@ export function EditorPanel({
             </div>
           ) : openTabs.length ? (
             <>
-              {openTabs.map((tab) => (
-                tab.kind === 'prompt-builder'
-                  ? <div key={tab.id} className={`editor-tab-content ${tab.id === activeTabId ? 'is-active' : ''}`} hidden={tab.id !== activeTabId}><PromptBuilder /></div>
+              {openTabs.map((tab) => {
+                const isRight = rightTabIds.includes(tab.id)
+                const isVisible = split ? tab.id === (isRight ? selectedRight : selectedLeft) : tab.id === activeTabId
+                return (
+                <div
+                  key={tab.id}
+                  className={`editor-view-slot${tab.kind === 'pdf' ? ' editor-view-slot--pdf' : ''}`}
+                  hidden={!isVisible}
+                  style={split ? { left: isRight ? `${splitWidth}%` : 0, width: `${isRight ? 100 - splitWidth : splitWidth}%` } : undefined}
+                  onFocusCapture={() => { if (tab.id !== activeTabId) onSelectTab(tab.id) }}
+                  onPointerDownCapture={() => { if (tab.id !== activeTabId) onSelectTab(tab.id) }}
+                >
+                {tab.kind === 'prompt-builder'
+                  ? <div className={`editor-tab-content ${isVisible ? 'is-active' : ''}`} hidden={!isVisible}><PromptBuilder /></div>
                   : tab.kind === 'pdf'
                   ? <PdfViewerTab
-                      key={tab.id}
                       tab={tab}
-                      isActive={tab.id === activeTabId}
+                      isActive={isVisible}
                       isReadOnly={isReadOnly}
                       onPdfMutation={(serializePdf) => onPdfMutation?.(tab.id, serializePdf)}
                       persistedRevision={persistedPdfRevisions[tab.id]}
@@ -2929,9 +3076,8 @@ export function EditorPanel({
                     />
                   : (
                       <TabEditor
-                        key={tab.id}
                         tab={tab}
-                        isActive={tab.id === activeTabId}
+                        isActive={isVisible}
                         isReadOnly={isReadOnly}
                         isAiFeaturesEnabled={isAiFeaturesEnabled}
                         isAssistantAvailable={isAssistantAvailable}
@@ -2951,7 +3097,9 @@ export function EditorPanel({
                         onEditorMount={handleEditorMount}
                       />
                     )
-              ))}
+                }
+                </div>
+              )})}
             </>
           ) : (
             <div className="panel-empty">

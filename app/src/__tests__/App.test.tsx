@@ -3,7 +3,7 @@ import { webcrypto } from 'node:crypto'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from '../App'
-import { ACTIVE_TAB_KEY, LAYOUT_STORAGE_KEY, OPEN_TABS_KEY } from '../types/layout'
+import { ACTIVE_TAB_KEY, EDITOR_SPLIT_KEY, LAYOUT_STORAGE_KEY, OPEN_TABS_KEY } from '../types/layout'
 import type { FileNode, TreeNode } from '../types/file-system'
 import type { WorkspaceFileAccess, WorkspaceSnapshot } from '../utils/file-access'
 import type { OfflineAppOrchestrator, OfflineAppState } from '../pwa/offline-app'
@@ -27,6 +27,7 @@ const {
   runtimeOptions,
   runtimeStateChange,
   extractPdfTextMock,
+  renderRealEditor,
 } = vi.hoisted(() => ({
   explorerPanelMock: vi.fn(),
   editorPanelMock: vi.fn(),
@@ -35,6 +36,7 @@ const {
   runtimeOptions: { current: null as any },
   runtimeStateChange: { current: null as any },
   extractPdfTextMock: vi.fn(async () => ({ text: 'First local PDF fixture page.\n\nSecond local PDF fixture page.\n\nThird local PDF fixture page.' })),
+  renderRealEditor: { current: false },
 }))
 
 vi.mock('../utils/pdf-text', () => ({ extractPdfText: extractPdfTextMock }))
@@ -70,7 +72,9 @@ vi.mock('../components/ExplorerPanel', () => ({
   },
 }))
 
-vi.mock('../components/EditorPanel', () => ({
+vi.mock('../components/EditorPanel', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../components/EditorPanel')>()
+  return {
   EditorConfirmDialog: (props: any) => {
     return (
       <button type="button" onClick={props.actions[0]?.onClick}>
@@ -79,6 +83,7 @@ vi.mock('../components/EditorPanel', () => ({
     )
   },
   EditorPanel: (props: any) => {
+    if (renderRealEditor.current) return <actual.EditorPanel {...props} />
     editorPanelMock(props)
     const activeTab = props.openTabs.find((tab: { id: string }) => tab.id === props.activeTabId)
     return (
@@ -117,7 +122,8 @@ vi.mock('../components/EditorPanel', () => ({
       </section>
     )
   },
-}))
+  }
+})
 
 vi.mock('../components/ChatPanel', () => ({
   ChatPanel: (props: any) => {
@@ -235,6 +241,7 @@ describe('App composition seam', () => {
     runtimeMessages.current = []
     runtimeOptions.current = null
     runtimeStateChange.current = null
+    renderRealEditor.current = false
     setViewportWidth(1280)
     vi.spyOn(window.navigator, 'userAgent', 'get').mockReturnValue(
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/136.0.0.0 Safari/537.36',
@@ -246,6 +253,38 @@ describe('App composition seam', () => {
     vi.unstubAllGlobals()
     assistantSettingsStore.reset()
     suggestionStore.reset()
+  })
+
+  it('restores valid documents in both groups while offline when another document is unavailable', async () => {
+    renderRealEditor.current = true
+    const { workspaceFileAccess } = createWorkspaceAccess()
+    workspaceFileAccess.readFile = vi.fn(async (id: string) => {
+      if (id === 'project/missing.md') throw new Error('Unavailable')
+      return id === 'project/notes.md' ? 'Second document' : 'First document'
+    })
+    localStorage.setItem(OPEN_TABS_KEY, JSON.stringify([
+      { id: 'project/draft.md', name: 'draft.md', isPinned: true },
+      { id: 'project/notes.md', name: 'notes.md', isPinned: true },
+      { id: 'project/missing.md', name: 'missing.md', isPinned: true },
+    ]))
+    localStorage.setItem(ACTIVE_TAB_KEY, 'project/draft.md')
+    localStorage.setItem(EDITOR_SPLIT_KEY, JSON.stringify({
+      rightTabIds: ['project/notes.md', 'project/missing.md'],
+      leftActiveTabId: 'project/draft.md', rightActiveTabId: 'project/notes.md', leftWidth: 50,
+    }))
+    const connectivityCapabilities = createConnectivityCapabilities({
+      browserOnline: false, serverReachable: false, isOffline: true, isAvailable: false,
+      unavailableMessage: 'You are offline.', showReconnectedNotice: false,
+    })
+
+    render(<App workspaceFileAccess={workspaceFileAccess} connectivityCapabilities={connectivityCapabilities} />)
+
+    expect(await screen.findByText('First document')).toBeVisible()
+    expect(screen.getByText('Second document')).toBeVisible()
+    expect(screen.getByRole('tablist', { name: 'Left group tabs' })).toBeVisible()
+    expect(screen.getByRole('tablist', { name: 'Right group tabs' })).toBeVisible()
+    expect(screen.queryByRole('tab', { name: 'missing.md' })).not.toBeInTheDocument()
+    expect(screen.getByLabelText('Chat availability')).toHaveTextContent('You are offline.')
   })
 
   it('only enables saved editor AI features while the API key is unlocked', async () => {
