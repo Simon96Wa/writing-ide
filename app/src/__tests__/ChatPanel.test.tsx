@@ -461,7 +461,7 @@ describe('ChatPanel', () => {
     expect(onOpenSettings).toHaveBeenCalledTimes(1)
   })
 
-  it('keeps persisted chat visible but disables composer and rewrite requests while offline', async () => {
+  it('allows drafting while offline but blocks sending and rewrite requests', async () => {
     const user = userEvent.setup()
     renderChatPanel({
       messages: [
@@ -475,8 +475,11 @@ describe('ChatPanel', () => {
     expect(screen.getByTestId('chat-availability-notice')).toHaveTextContent(
       'You are offline. Local work remains available; AI features require a connection.',
     )
-    expect(screen.getByRole('textbox', { name: /chat input/i })).toBeDisabled()
+    const input = screen.getByRole('textbox', { name: /chat input/i })
+    await user.type(input, 'Offline draft')
     expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled()
+    await user.type(input, '{Enter}')
+    expect(input).toHaveValue('Offline draft')
     await user.hover(screen.getByTestId('chat-message-user'))
     expect(screen.getByRole('button', { name: 'Edit message' })).toBeDisabled()
     await user.hover(screen.getByTestId('chat-message-assistant'))

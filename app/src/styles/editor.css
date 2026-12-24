@@ -810,11 +810,6 @@
   background: #fff;
 }
 
-.editor-surface::-webkit-scrollbar,
-.pdf-viewer-pages::-webkit-scrollbar {
-  width: 8px;
-}
-
 .pdf-viewer-pages::-webkit-scrollbar-track:vertical {
   margin: 12px 0;
 }

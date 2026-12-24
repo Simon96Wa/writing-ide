@@ -39,7 +39,7 @@
 /* Non-auto scrollbar-width or scrollbar-color values disable custom buttons
    in Chromium, so use the standard properties only as a fallback. */
 ::-webkit-scrollbar {
-  width: 4px;
+  width: 8px;
   height: 4px;
   background: transparent;
 }
