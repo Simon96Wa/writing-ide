@@ -45,7 +45,8 @@ import {
   type LockedRange,
 } from '../assistant-ui/locked-ranges'
 import { passiveSelectionExtension, refreshPassiveSelectionDecorations } from '../utils/passive-selection'
-import type { EditorSelectionChatSource, PdfSelectionChatSource } from '../utils/chat-attachments'
+import { fingerprint, flashPassage } from '../utils/passage-navigation'
+import type { EditorSelectionChatSource, PdfSelectionChatSource, WritingiAttachmentSnapshot } from '../utils/chat-attachments'
 import type { BubbleAction } from '../settings/prompt-config'
 import {
   ContextMenu,
@@ -68,6 +69,7 @@ type TabEditorProps = {
   bubbleCommands?: readonly AiBubbleMenuCommand[]
   chatBubbleActions?: readonly BubbleAction[]
   onSendBubbleActionToChat?: (actionId: string, selection: EditorSelectionChatSource) => void
+  selectionNavigation?: { requestId: string, passage: NonNullable<EditorSelectionChatSource['passage']> }
   onAddSelectionToChat?: (selection: EditorSelectionChatSource) => void
   sendSelectionsImmediately?: boolean
   onSelectModel: (modelId: string) => void
@@ -1417,6 +1419,7 @@ const TabEditor = ({
   bubbleCommands = AI_BUBBLE_MENU_COMMANDS,
   chatBubbleActions = [],
   onSendBubbleActionToChat,
+  selectionNavigation,
   onAddSelectionToChat,
   sendSelectionsImmediately = false,
   onSelectModel,
@@ -1424,6 +1427,7 @@ const TabEditor = ({
   onEditorMount,
 }: TabEditorProps) => {
   const isActiveRef = useRef(isActive)
+  const handledSelectionNavigationRef = useRef<string | null>(null)
   const editorRef = useRef<Editor | null>(null)
   const correctShortcutRef = useRef<(() => void) | null>(null)
   const surfaceRef = useRef<HTMLDivElement | null>(null)
@@ -1810,6 +1814,27 @@ const TabEditor = ({
   }, [editor, isActive])
 
   useEffect(() => {
+    if (!editor || !isActive || !selectionNavigation || handledSelectionNavigationRef.current === selectionNavigation.requestId) return
+    const frame = requestAnimationFrame(() => {
+      if (editor.isDestroyed) return
+      const { from, to, fingerprint: expectedFingerprint } = selectionNavigation.passage
+      const { doc } = editor.state
+      if (to > doc.content.size || fingerprint(doc.toString()) !== expectedFingerprint) return
+      const start = editor.view.domAtPos(from, 1)
+      const end = editor.view.domAtPos(to, -1)
+      const range = document.createRange()
+      range.setStart(start.node, start.offset)
+      range.setEnd(end.node, end.offset)
+      const surface = editor.view.dom.closest<HTMLElement>('.editor-surface')
+      if (surface && !range.collapsed) {
+        handledSelectionNavigationRef.current = selectionNavigation.requestId
+        flashPassage(surface, [range])
+      }
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [editor, isActive, selectionNavigation])
+
+  useEffect(() => {
     if (!editor || !isActive) return undefined
 
     const refresh = () => {
@@ -2189,6 +2214,7 @@ const TabEditor = ({
       documentId: tab.id,
       documentName: tab.name,
       text,
+      passage: { from, to, fingerprint: fingerprint(editor.state.doc.toString()) },
     })
   }
 
@@ -2480,7 +2506,7 @@ type EditorPanelProps = {
   onPdfMutation?: (tabId: string, serializePdf: () => Promise<Uint8Array>) => void
   persistedPdfRevisions?: Readonly<Record<string, number>>
   readPersistedPdf?: (tabId: string) => Promise<File>
-  pdfHighlightNavigation?: { documentId: string, highlightId: string, pageNumber: number, requestId: string } | null
+  sourceNavigation?: { documentId: string, requestId: string, source: WritingiAttachmentSnapshot['source'] } | null
   /** Kept by the application for this browser session only. */
   highlightContextSelections?: Readonly<Record<string, readonly string[]>>
   onHighlightContextSelectionChange?: (tabId: string, selectedHighlightIds: string[]) => void
@@ -2591,7 +2617,7 @@ export function EditorPanel({
   onPdfMutation,
   persistedPdfRevisions = {},
   readPersistedPdf,
-  pdfHighlightNavigation,
+  sourceNavigation,
   highlightContextSelections = {},
   onHighlightContextSelectionChange,
   onSavedHighlightsChange,
@@ -2613,6 +2639,14 @@ export function EditorPanel({
   onOpenSettings,
 }: EditorPanelProps) {
   const editorMapRef = useRef(new Map<string, Editor>())
+  const sourceTarget = useMemo(() => {
+    if (!sourceNavigation) return null
+    const { source, requestId } = sourceNavigation
+    if (source.kind === 'pdf-highlight') return { highlight: { ...source, requestId } }
+    if (source.kind === 'pdf-selection' && source.passages) return { selection: { passages: source.passages, requestId } }
+    if (source.kind === 'editor-selection' && source.passage) return { editorSelection: { passage: source.passage, requestId } }
+    return null
+  }, [sourceNavigation])
   const [activeEditor, setActiveEditor] = useState<Editor | null>(null)
   const [tabContextMenu, setTabContextMenu] = useState<TabContextMenuState | null>(null)
   const suggestionState = useSyncExternalStore(suggestionStore.subscribe, suggestionStore.getState)
@@ -2879,7 +2913,8 @@ export function EditorPanel({
                       onPdfMutation={(serializePdf) => onPdfMutation?.(tab.id, serializePdf)}
                       persistedRevision={persistedPdfRevisions[tab.id]}
                       readPersistedPdf={readPersistedPdf}
-                      highlightNavigation={pdfHighlightNavigation?.documentId === tab.id ? pdfHighlightNavigation : null}
+                      highlightNavigation={sourceNavigation?.documentId === tab.id ? sourceTarget?.highlight : null}
+                      selectionNavigation={sourceNavigation?.documentId === tab.id ? sourceTarget?.selection : null}
                       selectedHighlightIds={highlightContextSelections[tab.id]}
                       onHighlightContextSelectionChange={onHighlightContextSelectionChange}
                       onSavedHighlightsChange={onSavedHighlightsChange}
@@ -2908,6 +2943,7 @@ export function EditorPanel({
                         bubbleCommands={bubbleCommands}
                         chatBubbleActions={chatBubbleActions}
                         onSendBubbleActionToChat={onSendBubbleActionToChat}
+                        selectionNavigation={sourceNavigation?.documentId === tab.id ? sourceTarget?.editorSelection : undefined}
                         onAddSelectionToChat={onAddSelectionToChat}
                         sendSelectionsImmediately={sendSelectionsImmediately}
                         onSelectModel={onSelectModel}

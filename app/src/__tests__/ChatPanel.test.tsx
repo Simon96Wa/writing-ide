@@ -119,7 +119,7 @@ const renderChatPanel = ({
   onAddChatSelection,
   getAttachmentTooltipPath,
   onOpenAttachmentDocument = vi.fn(),
-  onOpenPdfHighlight = vi.fn(),
+  onOpenSource = vi.fn(),
   isAttachmentSnapshotPending = false,
   attachmentBlockMessage = null,
   immediateSelections = [],
@@ -147,10 +147,10 @@ const renderChatPanel = ({
   supportsMessageDeletion?: boolean
   pendingAttachments?: PendingWritingiAttachment[]
   onRemovePendingAttachment?: (attachmentId: string) => void
-  onAddChatSelection?: (text: string) => void
+  onAddChatSelection?: (text: string, passage?: import('../utils/passage-navigation').ChatPassage) => void
   getAttachmentTooltipPath?: (documentId: string) => string
   onOpenAttachmentDocument?: (documentId: string, openMode?: 'preview' | 'locked') => void
-  onOpenPdfHighlight?: (documentId: string, highlightId: string, pageNumber: number) => void
+  onOpenSource?: (source: WritingiAttachmentSnapshot['source']) => void
   isAttachmentSnapshotPending?: boolean
   attachmentBlockMessage?: string | null
   immediateSelections?: ImmediateSelection[]
@@ -207,7 +207,7 @@ const renderChatPanel = ({
           onAddChatSelection={onAddChatSelection}
           getAttachmentTooltipPath={getAttachmentTooltipPath}
           onOpenAttachmentDocument={onOpenAttachmentDocument}
-          onOpenPdfHighlight={onOpenPdfHighlight}
+          onOpenSource={onOpenSource}
           isAttachmentSnapshotPending={isAttachmentSnapshotPending}
           attachmentBlockMessage={attachmentBlockMessage}
           immediateSelection={immediateSelection}
@@ -361,7 +361,9 @@ describe('ChatPanel', () => {
     const button = await screen.findByRole('button', { name: 'Add to chat' })
     fireEvent.mouseDown(button)
     fireEvent.click(button)
-    expect(onAddChatSelection).toHaveBeenCalledWith('A useful passage.')
+    expect(onAddChatSelection).toHaveBeenCalledWith('A useful passage.', expect.objectContaining({
+      messageId: 'assistant-1', start: 0, end: 17,
+    }))
     expect(selection.isCollapsed).toBe(true)
   })
 
@@ -1178,7 +1180,7 @@ describe('ChatPanel', () => {
   })
 
   it('presents a pending PDF Highlight with its page and complete accessible snapshot', async () => {
-    const onOpenPdfHighlight = vi.fn()
+    const onOpenSource = vi.fn()
     const snapshot: WritingiAttachmentSnapshot = {
       version: 1,
       id: 'attachment-highlight',
@@ -1192,7 +1194,7 @@ describe('ChatPanel', () => {
       label: 'research.pdf',
       text: 'Complete Highlight text, including details beyond the compact preview.',
     }
-    renderChatPanel({ pendingAttachments: [{ status: 'ready', snapshot }], onOpenPdfHighlight })
+    renderChatPanel({ pendingAttachments: [{ status: 'ready', snapshot }], onOpenSource })
 
     const card = await screen.findByLabelText('Attached PDF Highlight research.pdf, page 7')
     expect(card).toHaveTextContent('research.pdf')
@@ -1201,7 +1203,7 @@ describe('ChatPanel', () => {
     expect(card).toHaveAttribute('data-tooltip', snapshot.text)
     expect(card).toHaveAttribute('tabindex', '0')
     await userEvent.setup().click(card)
-    expect(onOpenPdfHighlight).toHaveBeenCalledWith('project/research.pdf', 'highlight-7', 7)
+    expect(onOpenSource).toHaveBeenCalledWith(snapshot.source)
   })
 
   it('uses the compact path and Explorer open modes for a persisted document attachment', async () => {
@@ -1266,7 +1268,7 @@ describe('ChatPanel', () => {
   })
 
   it('renders a persisted PDF Highlight as a focusable read-only page preview while offline', async () => {
-    const onOpenPdfHighlight = vi.fn()
+    const onOpenSource = vi.fn()
     const text = 'Frozen Highlight evidence remains readable after its PDF closes.'
     const snapshot: WritingiAttachmentSnapshot = {
       version: 1,
@@ -1293,7 +1295,7 @@ describe('ChatPanel', () => {
     renderChatPanel({
       messages: [message],
       unavailableMessage: 'Assistant services are unavailable.',
-      onOpenPdfHighlight,
+      onOpenSource,
     })
 
     const card = await screen.findByLabelText('Attached PDF Highlight research.pdf, page 4')
@@ -1302,7 +1304,7 @@ describe('ChatPanel', () => {
     expect(card).toHaveAttribute('data-tooltip', text)
     expect(card).toHaveAttribute('tabindex', '0')
     await userEvent.setup().click(card)
-    expect(onOpenPdfHighlight).toHaveBeenCalledWith('project/research.pdf', 'highlight-4', 4)
+    expect(onOpenSource).toHaveBeenCalledWith(snapshot.source)
     expect(screen.queryByRole('button', { name: 'Remove research.pdf attachment' })).not.toBeInTheDocument()
   })
 

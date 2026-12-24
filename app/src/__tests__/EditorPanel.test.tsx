@@ -17,6 +17,7 @@ import { AI_BUBBLE_MENU_COMMANDS } from '../assistant-ui/ai-bubble-menu-commands
 import type { BubbleRewriteSelection } from '../assistant-ui/locked-ranges'
 import type { AssistantModelOption } from '../assistant/model-catalog'
 import type { BubbleAction } from '../settings/prompt-config'
+import * as passageNavigation from '../utils/passage-navigation'
 
 type GeometryTarget = {
   getClientRects?: () => DOMRectList
@@ -184,6 +185,40 @@ const renderEditorPanel = (
     />,
   )
 }
+
+it('flashes a Markdown passage only once per source navigation request', async () => {
+  const flash = vi.spyOn(passageNavigation, 'flashPassage').mockImplementation(() => {})
+  const tabs = [createOpenTab('Hello world'), createSecondOpenTab('Another document')]
+  const source = {
+    kind: 'editor-selection' as const,
+    documentId: 'tab-1',
+    documentKind: 'text' as const,
+    passage: { from: 1, to: 6, fingerprint: passageNavigation.fingerprint('doc(paragraph("Hello world"))') },
+  }
+  const panel = (activeTabId: string, requestId: string) => <EditorPanel
+    openTabs={tabs}
+    activeTabId={activeTabId}
+    tabWarning={null}
+    pdfWarning={null}
+    panelSize={50}
+    onCloseTab={() => undefined}
+    onSelectTab={() => undefined}
+    onContentChange={() => undefined}
+    sourceNavigation={{ documentId: 'tab-1', requestId, source }}
+  />
+  try {
+    const { rerender } = render(panel('tab-1', 'first'))
+    await waitFor(() => expect(flash).toHaveBeenCalledTimes(1))
+    rerender(panel('tab-2', 'first'))
+    rerender(panel('tab-1', 'first'))
+    await act(async () => { await new Promise((resolve) => requestAnimationFrame(resolve)) })
+    expect(flash).toHaveBeenCalledTimes(1)
+    rerender(panel('tab-1', 'second'))
+    await waitFor(() => expect(flash).toHaveBeenCalledTimes(2))
+  } finally {
+    flash.mockRestore()
+  }
+})
 
 it('renders a Prompt Builder tab as a form without mounting a Document editor', async () => {
   const onContentChange = vi.fn()
@@ -821,6 +856,7 @@ describe('EditorPanel AI Bubble Menu', () => {
       documentId: 'tab-1',
       documentName: 'draft.md',
       text: 'this exact selection',
+      passage: expect.objectContaining({ from: expect.any(Number), to: expect.any(Number) }),
     })
     expect(onRunAiBubbleCommand).not.toHaveBeenCalled()
     expect(textbox.querySelector('.locked-range')).toBeNull()

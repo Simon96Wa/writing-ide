@@ -40,6 +40,8 @@ import {
   type WritingiAttachmentSnapshot,
 } from '../utils/chat-attachments'
 
+import { capturePassage, flashPassage, resolvePassage, type ChatPassage } from '../utils/passage-navigation'
+
 type ChatNavigationMode = 'overview' | 'thread'
 export type ImmediateSelection = WritingiAttachmentSnapshot | {
   snapshot: WritingiAttachmentSnapshot
@@ -72,10 +74,10 @@ type ChatPanelProps = {
   onStartNewThread?: () => void
   pendingAttachments?: readonly PendingWritingiAttachment[]
   onRemovePendingAttachment?: (attachmentId: string) => void
-  onAddChatSelection?: (text: string) => void
+  onAddChatSelection?: (text: string, passage?: ChatPassage) => void
   getAttachmentTooltipPath?: (documentId: string) => string
   onOpenAttachmentDocument?: (documentId: string, openMode?: 'preview' | 'locked') => void
-  onOpenPdfHighlight?: (documentId: string, highlightId: string, pageNumber: number) => void
+  onOpenSource?: (source: WritingiAttachmentSnapshot['source']) => void
   isAttachmentSnapshotPending?: boolean
   attachmentBlockMessage?: string | null
   sendSelectionsImmediately?: boolean
@@ -354,16 +356,47 @@ const ChatSuggestionData = ({
   )
 }
 
+function sourceAction(
+  source: WritingiAttachmentSnapshot['source'],
+  openDocument: (id: string) => void,
+  openSource: ChatPanelProps['onOpenSource'],
+) {
+  const activate = () => {
+    if (source.kind === 'active-document' || source.kind === 'explorer-document') {
+      openDocument(source.documentId)
+    } else if (source.kind === 'chat-selection') {
+      const passage = source.passage
+      if (!passage) return
+      const message = document.querySelector(`.chat-thread [data-message-id="${CSS.escape(passage.messageId)}"]`)
+      const root = message?.querySelectorAll('[data-aui-quote-selectable]')[passage.part]
+      const view = root?.closest<HTMLElement>('.chat-thread')
+      const range = root && resolvePassage(root, passage)
+      if (view && range) flashPassage(view, [range])
+    } else {
+      openSource?.(source)
+    }
+  }
+  return {
+    tabIndex: 0,
+    onClick: activate,
+    onKeyDown: (event: React.KeyboardEvent) => {
+      if (event.target !== event.currentTarget || (event.key !== 'Enter' && event.key !== ' ')) return
+      event.preventDefault()
+      activate()
+    },
+  }
+}
+
 const ChatWritingiAttachmentData = ({
   getAttachmentTooltipPath,
   onDocumentAttachmentClick,
   onDocumentAttachmentDoubleClick,
-  onOpenPdfHighlight,
+  onOpenSource,
 }: {
   getAttachmentTooltipPath?: (documentId: string) => string
   onDocumentAttachmentClick: (documentId: string) => void
   onDocumentAttachmentDoubleClick: (documentId: string) => void
-  onOpenPdfHighlight?: (documentId: string, highlightId: string, pageNumber: number) => void
+  onOpenSource?: (source: WritingiAttachmentSnapshot['source']) => void
 }) => {
   const part = useMessagePartData<WritingiAttachmentSnapshot>(WRITINGI_ATTACHMENT_DATA_NAME)
   if (!part || !isWritingiAttachmentSnapshot(part.data)) return null
@@ -390,12 +423,7 @@ const ChatWritingiAttachmentData = ({
         : part.data.text}
       data-tooltip-multiline={isDocumentAttachment ? undefined : 'true'}
       data-tooltip-placement="top"
-      tabIndex={0}
-      onClick={isDocumentAttachment
-        ? () => onDocumentAttachmentClick(documentId!)
-        : pdfHighlightSource
-          ? () => onOpenPdfHighlight?.(pdfHighlightSource.documentId, pdfHighlightSource.highlightId, pdfHighlightSource.pageNumber)
-          : undefined}
+      {...sourceAction(part.data.source, onDocumentAttachmentClick, onOpenSource)}
       onDoubleClick={isDocumentAttachment
         ? () => onDocumentAttachmentDoubleClick(documentId!)
         : undefined}
@@ -418,13 +446,13 @@ const ChatMessageContent = ({
   getAttachmentTooltipPath,
   onDocumentAttachmentClick,
   onDocumentAttachmentDoubleClick,
-  onOpenPdfHighlight,
+  onOpenSource,
 }: {
   staleSuggestionMessageIds: string[]
   getAttachmentTooltipPath?: (documentId: string) => string
   onDocumentAttachmentClick: (documentId: string) => void
   onDocumentAttachmentDoubleClick: (documentId: string) => void
-  onOpenPdfHighlight?: (documentId: string, highlightId: string, pageNumber: number) => void
+  onOpenSource?: (source: WritingiAttachmentSnapshot['source']) => void
 }) => (
   <div className="chat-content">
     <MessagePrimitive.GroupedParts groupBy={groupChatAttachmentParts} indicator="empty">
@@ -446,7 +474,7 @@ const ChatMessageContent = ({
                   getAttachmentTooltipPath={getAttachmentTooltipPath}
                   onDocumentAttachmentClick={onDocumentAttachmentClick}
                   onDocumentAttachmentDoubleClick={onDocumentAttachmentDoubleClick}
-                  onOpenPdfHighlight={onOpenPdfHighlight}
+                  onOpenSource={onOpenSource}
                 />
               )
             }
@@ -532,7 +560,7 @@ const ChatMessage = ({
   getAttachmentTooltipPath,
   onDocumentAttachmentClick,
   onDocumentAttachmentDoubleClick,
-  onOpenPdfHighlight,
+  onOpenSource,
 }: {
   staleSuggestionMessageIds: string[]
   isRunUnavailable: boolean
@@ -540,7 +568,7 @@ const ChatMessage = ({
   getAttachmentTooltipPath?: (documentId: string) => string
   onDocumentAttachmentClick: (documentId: string) => void
   onDocumentAttachmentDoubleClick: (documentId: string) => void
-  onOpenPdfHighlight?: (documentId: string, highlightId: string, pageNumber: number) => void
+  onOpenSource?: (source: WritingiAttachmentSnapshot['source']) => void
 }) => {
   const role = useAuiState((state) => state.message.role)
   const isCopied = useAuiState((state) => state.message.isCopied)
@@ -559,7 +587,7 @@ const ChatMessage = ({
           getAttachmentTooltipPath={getAttachmentTooltipPath}
           onDocumentAttachmentClick={onDocumentAttachmentClick}
           onDocumentAttachmentDoubleClick={onDocumentAttachmentDoubleClick}
-          onOpenPdfHighlight={onOpenPdfHighlight}
+          onOpenSource={onOpenSource}
         />
       </div>
       <div className="chat-message-footer">
@@ -689,7 +717,7 @@ const ChatComposer = ({
   getAttachmentTooltipPath,
   onDocumentAttachmentClick,
   onDocumentAttachmentDoubleClick,
-  onOpenPdfHighlight,
+  onOpenSource,
 }: {
   isComposerUnavailable?: boolean
   isSendBlocked?: boolean
@@ -710,7 +738,7 @@ const ChatComposer = ({
   getAttachmentTooltipPath?: (documentId: string) => string
   onDocumentAttachmentClick: (documentId: string) => void
   onDocumentAttachmentDoubleClick: (documentId: string) => void
-  onOpenPdfHighlight?: (documentId: string, highlightId: string, pageNumber: number) => void
+  onOpenSource?: (source: WritingiAttachmentSnapshot['source']) => void
 }) => {
   const inputRef = useRef<HTMLTextAreaElement | null>(null)
   const attachmentStripRef = useRef<HTMLDivElement | null>(null)
@@ -901,12 +929,7 @@ const ChatComposer = ({
                   : snapshot.text}
                 data-tooltip-multiline={isDocumentAttachment ? undefined : 'true'}
                 data-tooltip-placement="top"
-                tabIndex={isPdfHighlight ? 0 : undefined}
-                onClick={isDocumentAttachment
-                  ? () => onDocumentAttachmentClick(documentId!)
-                  : pdfHighlightSource
-                    ? () => onOpenPdfHighlight?.(pdfHighlightSource.documentId, pdfHighlightSource.highlightId, pdfHighlightSource.pageNumber)
-                    : undefined}
+                {...sourceAction(snapshot.source, onDocumentAttachmentClick, onOpenSource)}
                 onDoubleClick={isDocumentAttachment
                   ? () => onDocumentAttachmentDoubleClick(documentId!)
                   : undefined}
@@ -1606,7 +1629,7 @@ export function ChatPanel({
   onAddChatSelection,
   getAttachmentTooltipPath,
   onOpenAttachmentDocument,
-  onOpenPdfHighlight,
+  onOpenSource,
   isAttachmentSnapshotPending = false,
   attachmentBlockMessage = null,
   sendSelectionsImmediately = false,
@@ -1788,7 +1811,14 @@ export function ChatPanel({
                 const selection = window.getSelection()
                 const text = selection?.toString()
                 if (!text?.trim()) return
-                onAddChatSelection(text)
+                const root = selection?.anchorNode?.parentElement?.closest('[data-aui-quote-selectable]')
+                const message = root?.closest<HTMLElement>('[data-message-id]')
+                if (!selection || !root || !message?.dataset.messageId) return
+                onAddChatSelection(text, {
+                  ...capturePassage(root, selection.getRangeAt(0)),
+                  messageId: message.dataset.messageId,
+                  part: Array.from(message.querySelectorAll('[data-aui-quote-selectable]')).indexOf(root),
+                })
                 selection?.removeAllRanges()
               }}>Add to chat</button>
             </SelectionToolbarPrimitive.Root>
@@ -1843,7 +1873,7 @@ export function ChatPanel({
                           getAttachmentTooltipPath={getAttachmentTooltipPath}
                           onDocumentAttachmentClick={handleDocumentAttachmentClick}
                           onDocumentAttachmentDoubleClick={handleDocumentAttachmentDoubleClick}
-                          onOpenPdfHighlight={onOpenPdfHighlight}
+                          onOpenSource={onOpenSource}
                         />
                       )
                     }
@@ -1878,7 +1908,7 @@ export function ChatPanel({
             getAttachmentTooltipPath={getAttachmentTooltipPath}
             onDocumentAttachmentClick={handleDocumentAttachmentClick}
             onDocumentAttachmentDoubleClick={handleDocumentAttachmentDoubleClick}
-            onOpenPdfHighlight={onOpenPdfHighlight}
+            onOpenSource={onOpenSource}
           />
         </ThreadPrimitive.Root>
       </div>

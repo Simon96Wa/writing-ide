@@ -5,6 +5,7 @@ import type { EventBus, PDFFindController, PDFLinkService, PDFViewer } from 'pdf
 import type { OpenTab } from '../types/editor'
 import type { PrioritizedPdfHighlight } from '../types/chat'
 import type { PdfSelectionChatSource } from '../utils/chat-attachments'
+import { capturePassage, flashPassage, placePassage, resolvePassage, type PdfPassage } from '../utils/passage-navigation'
 import type { BubbleAction } from '../settings/prompt-config'
 import { loadPdfJs, loadPdfViewer } from '../utils/pdfjs'
 import { evaluatePdfPermissions, type PdfReaderPermissions } from '../utils/pdf-permissions'
@@ -20,6 +21,7 @@ type PdfViewerTabProps = {
   persistedRevision?: number
   readPersistedPdf?: (tabId: string) => Promise<File>
   highlightNavigation?: { highlightId: string, pageNumber: number, requestId: string } | null
+  selectionNavigation?: { requestId: string, passages: PdfPassage[] } | null
   /** Session-only source choices, owned above the PDF.js document boundary. */
   selectedHighlightIds?: readonly string[]
   onHighlightContextSelectionChange?: (tabId: string, selectedHighlightIds: string[]) => void
@@ -212,6 +214,7 @@ function getHighlightText(annotation: PdfHighlightAnnotation) {
 }
 
 type PdfSelectionSnapshot = {
+  passages?: PdfPassage[]
   text: string
   anchorRect: FloatingPopoverRect
 }
@@ -575,6 +578,7 @@ export function PdfViewerTab({
   persistedRevision,
   readPersistedPdf,
   highlightNavigation,
+  selectionNavigation,
   selectedHighlightIds = EMPTY_SELECTED_HIGHLIGHT_IDS,
   onHighlightContextSelectionChange,
   onSavedHighlightsChange,
@@ -696,6 +700,7 @@ export function PdfViewerTab({
     const annotation = Array.from(viewerElementRef.current?.querySelectorAll(selector) ?? [])
       .find((element) => element.getAttribute('data-annotation-id') === annotationId)
     if (!annotation) return false
+    if (readerRef.current) placePassage(readerRef.current, annotation.getBoundingClientRect().top)
     if (annotationFlashRef.current) {
       window.clearTimeout(annotationFlashRef.current.timeout)
       annotationFlashRef.current.element.classList.remove(annotationFlashRef.current.className)
@@ -775,7 +780,8 @@ export function PdfViewerTab({
       return
     }
 
-    const rect = selection.getRangeAt(0).getBoundingClientRect()
+    const range = selection.getRangeAt(0)
+    const rect = range.getBoundingClientRect()
     if (
       ![rect.top, rect.right, rect.bottom, rect.left].every(Number.isFinite)
       || rect.right <= rect.left
@@ -784,7 +790,15 @@ export function PdfViewerTab({
       dismissPdfSelectionMenu()
       return
     }
+    const passages = Array.from(reader.querySelectorAll('.page[data-page-number] .textLayer'))
+      .filter((layer) => range.intersectsNode(layer))
+      .map((layer) => ({
+        pageNumber: Number(layer.closest('.page')?.getAttribute('data-page-number')),
+        ...capturePassage(layer, range),
+      }))
+      .filter(({ start, end }) => end > start)
     setPdfSelection({
+      ...(passages.length ? { passages } : {}),
       text: selection.toString(),
       anchorRect: { top: rect.top, right: rect.right, bottom: rect.bottom, left: rect.left },
     })
@@ -1285,11 +1299,14 @@ export function PdfViewerTab({
                 : null
               const x = mode === 'XYZ' || mode === 'FitR' ? destination?.[2] : null
               const y = mode === 'XYZ' || mode === 'FitR' ? destination?.[3] : mode === 'FitH' || mode === 'FitBH' ? destination?.[2] : null
-              const point = typeof x === 'number' && typeof y === 'number'
-                ? pageView?.viewport?.convertToViewportPoint(x, y)
+              const point = typeof y === 'number'
+                ? pageView?.viewport?.convertToViewportPoint(typeof x === 'number' ? x : 0, y)
                 : null
               const left = Math.max(12, Math.min(reader.clientWidth - 32, (pageRect?.left ?? readerRect.left) - readerRect.left + (point?.[0] ?? 28)))
-              const top = Math.max(12, Math.min(reader.clientHeight - 32, (pageRect?.top ?? readerRect.top) - readerRect.top + (point?.[1] ?? 24)))
+              const targetTop = (pageRect?.top ?? readerRect.top) + (point?.[1] ?? 24)
+              const previousScroll = reader.scrollTop
+              placePassage(reader, targetTop)
+              const top = Math.max(12, Math.min(reader.clientHeight - 32, targetTop - readerRect.top - (reader.scrollTop - previousScroll)))
               setLandingMarker({ left, top })
               if (landingMarkerTimeoutRef.current !== null) window.clearTimeout(landingMarkerTimeoutRef.current)
               landingMarkerTimeoutRef.current = window.setTimeout(() => {
@@ -1666,9 +1683,49 @@ export function PdfViewerTab({
     // Do not resolve, translate, or scroll this destination ourselves.
     // PDFLinkService owns the documented named/explicit destination route.
     setActiveOutlineItemId(item.id)
-    void linkServiceRef.current?.goToDestination(item.dest).catch(() => undefined)
+    const request = ++landingMarkerRequestRef.current
+    void linkServiceRef.current?.goToDestination(item.dest).then(() => {
+      const reader = readerRef.current
+      if (reader && request === landingMarkerRequestRef.current) {
+        placePassage(reader, reader.getBoundingClientRect().top)
+      }
+    }).catch(() => undefined)
     if (isChapterNavigationNarrow) setIsChapterNavigationCollapsed(true)
   }
+
+  const handledSelectionRequest = useRef<string | null>(null)
+  useEffect(() => {
+    const viewer = viewerRef.current
+    const reader = readerRef.current
+    const bus = eventBusRef.current
+    if (!viewer || !reader || !bus || !isActive || status !== 'ready' || !selectionNavigation
+      || handledSelectionRequest.current === selectionNavigation.requestId) return
+    const { passages, requestId } = selectionNavigation
+    const first = passages[0]
+    if (!first || first.pageNumber > pageCount) return
+    const reveal = () => {
+      const ranges: Range[] = []
+      for (const passage of passages) {
+        const layer = viewer.getPageView(passage.pageNumber - 1)?.div?.querySelector('.textLayer')
+        if (!layer?.textContent) continue
+        const range = resolvePassage(layer, passage)
+        if (!range) return
+        ranges.push(range)
+      }
+      if (ranges.length !== passages.length) return
+      handledSelectionRequest.current = requestId
+      bus.off('textlayerrendered', reveal)
+      flashPassage(reader, ranges)
+    }
+    bus.on('textlayerrendered', reveal)
+    viewer.currentPageNumber = first.pageNumber
+    reveal()
+    const timeout = window.setTimeout(() => bus.off('textlayerrendered', reveal), 5000)
+    return () => {
+      window.clearTimeout(timeout)
+      bus.off('textlayerrendered', reveal)
+    }
+  }, [isActive, pageCount, selectionNavigation, status])
 
   const navigateToHighlight = navigateToSavedHighlight
 
@@ -1790,6 +1847,7 @@ export function PdfViewerTab({
             documentId: tab.id,
             documentName: tab.name,
             text: pdfSelection.text,
+            passages: pdfSelection.passages,
           })
           dismissPdfSelectionMenu()
         },

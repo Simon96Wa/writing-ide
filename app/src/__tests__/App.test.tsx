@@ -1104,13 +1104,13 @@ describe('App composition seam', () => {
     expect(editorPanelMock.mock.lastCall?.[0].openTabs[0]).toMatchObject({ isDirty: false })
     expect(workspaceFileAccess.writeBinaryFile).not.toHaveBeenCalled()
 
-    act(() => chatPanelMock.mock.lastCall?.[0].onOpenPdfHighlight('project/research.pdf', 'highlight-3', 3))
-    await waitFor(() => expect(editorPanelMock.mock.lastCall?.[0].pdfHighlightNavigation).toMatchObject({
-      documentId: 'project/research.pdf', highlightId: 'highlight-3', pageNumber: 3,
+    await act(() => chatPanelMock.mock.lastCall?.[0].onOpenSource({ kind: 'pdf-highlight', documentId: 'project/research.pdf', documentKind: 'pdf', highlightId: 'highlight-3', pageNumber: 3 }))
+    await waitFor(() => expect(editorPanelMock.mock.lastCall?.[0].sourceNavigation).toMatchObject({
+      documentId: 'project/research.pdf', source: { highlightId: 'highlight-3', pageNumber: 3 },
     }))
-    const firstRequestId = editorPanelMock.mock.lastCall?.[0].pdfHighlightNavigation.requestId
-    act(() => chatPanelMock.mock.lastCall?.[0].onOpenPdfHighlight('project/research.pdf', 'highlight-3', 3))
-    await waitFor(() => expect(editorPanelMock.mock.lastCall?.[0].pdfHighlightNavigation.requestId).not.toBe(firstRequestId))
+    const firstRequestId = editorPanelMock.mock.lastCall?.[0].sourceNavigation.requestId
+    await act(() => chatPanelMock.mock.lastCall?.[0].onOpenSource({ kind: 'pdf-highlight', documentId: 'project/research.pdf', documentKind: 'pdf', highlightId: 'highlight-3', pageNumber: 3 }))
+    await waitFor(() => expect(editorPanelMock.mock.lastCall?.[0].sourceNavigation.requestId).not.toBe(firstRequestId))
     expect(workspaceFileAccess.writeBinaryFile).not.toHaveBeenCalled()
 
     const attachment = chatPanelMock.mock.lastCall?.[0].pendingAttachments[0].snapshot
@@ -1153,20 +1153,20 @@ describe('App composition seam', () => {
 
     act(() => editorPanelMock.mock.lastCall?.[0].onHighlightContextSelectionChange('project/research.pdf', ['highlight-3']))
     await waitFor(() => expect(chatPanelMock.mock.lastCall?.[0].pendingAttachments).toHaveLength(1))
-    act(() => chatPanelMock.mock.lastCall?.[0].onOpenPdfHighlight('project/research.pdf', 'highlight-3', 3))
-    await waitFor(() => expect(editorPanelMock.mock.lastCall?.[0].pdfHighlightNavigation).toMatchObject({ highlightId: 'highlight-3' }))
+    await act(() => chatPanelMock.mock.lastCall?.[0].onOpenSource({ kind: 'pdf-highlight', documentId: 'project/research.pdf', documentKind: 'pdf', highlightId: 'highlight-3', pageNumber: 3 }))
+    await waitFor(() => expect(editorPanelMock.mock.lastCall?.[0].sourceNavigation).toMatchObject({ source: { highlightId: 'highlight-3' } }))
     act(() => editorPanelMock.mock.lastCall?.[0].onCloseTab('project/research.pdf'))
     await waitFor(() => expect(screen.getByLabelText('Editor active document')).toHaveTextContent('none'))
     expect(chatPanelMock.mock.lastCall?.[0].pendingAttachments).toHaveLength(1)
     expect(editorPanelMock.mock.lastCall?.[0].highlightContextSelections['project/research.pdf']).toEqual(['highlight-3'])
-    expect(editorPanelMock.mock.lastCall?.[0].pdfHighlightNavigation).toBeNull()
+    expect(editorPanelMock.mock.lastCall?.[0].sourceNavigation).toBeNull()
 
     await user.click(screen.getByRole('button', { name: 'Open restored document' }))
     await waitFor(() => expect(screen.getByLabelText('Editor active document')).toHaveTextContent('research.pdf'))
     expect(chatPanelMock.mock.lastCall?.[0].pendingAttachments).toHaveLength(1)
-    expect(editorPanelMock.mock.lastCall?.[0].pdfHighlightNavigation).toBeNull()
-    act(() => chatPanelMock.mock.lastCall?.[0].onOpenPdfHighlight('project/research.pdf', 'highlight-3', 3))
-    await waitFor(() => expect(editorPanelMock.mock.lastCall?.[0].pdfHighlightNavigation).toMatchObject({ highlightId: 'highlight-3' }))
+    expect(editorPanelMock.mock.lastCall?.[0].sourceNavigation).toBeNull()
+    await act(() => chatPanelMock.mock.lastCall?.[0].onOpenSource({ kind: 'pdf-highlight', documentId: 'project/research.pdf', documentKind: 'pdf', highlightId: 'highlight-3', pageNumber: 3 }))
+    await waitFor(() => expect(editorPanelMock.mock.lastCall?.[0].sourceNavigation).toMatchObject({ source: { highlightId: 'highlight-3' } }))
   })
 
   it('adds a frozen PDF text selection, opens Chat, and focuses the Composer without mutating the PDF', async () => {

@@ -229,7 +229,11 @@ function appendSelectionTarget(textContent = 'A selected PDF sentence') {
   const text = document.createElement('span')
   text.textContent = textContent
   textLayer.append(text)
-  document.querySelector('.pdfViewer')?.append(textLayer)
+  const page = document.createElement('div')
+  page.className = 'page'
+  page.dataset.pageNumber = '1'
+  page.append(textLayer)
+  document.querySelector('.pdfViewer')?.append(page)
   const range = document.createRange()
   range.selectNodeContents(text)
   Object.defineProperty(range, 'getBoundingClientRect', {
@@ -311,6 +315,7 @@ describe('PdfViewerTab', () => {
     annotationLayer.className = 'annotationLayer'
     const annotation = document.createElement('section')
     annotation.className = 'linkAnnotation'
+    annotation.getBoundingClientRect = () => new DOMRect(10, 450, 20, 10)
     annotation.setAttribute('data-internal-link', '')
     annotation.setAttribute('data-annotation-id', 'citation-link')
     const link = document.createElement('a')
@@ -341,6 +346,7 @@ describe('PdfViewerTab', () => {
       location: { pageNumber: 2, pdfOpenParams: '#page=2&zoom=100,42,650' },
     }))
     expect(annotation).toHaveClass('pdf-link-source-flash')
+    expect(reader.scrollTop).toBe(250)
     await waitFor(() => expect(annotation).not.toHaveClass('pdf-link-source-flash'), { timeout: 2500 })
 
     link.href = '#%5B8%2C%7B%22name%22%3A%22XYZ%22%7D%2C120%2C700%2Cnull%5D'
@@ -475,6 +481,7 @@ describe('PdfViewerTab', () => {
       documentId: 'selection.pdf',
       documentName: 'selection.pdf',
       text: selectedText,
+      passages: [{ pageNumber: 1, start: 0, end: selectedText.length, fingerprint: expect.any(Number) }],
     })
     expect(screen.queryByRole('toolbar', { name: 'PDF selection menu' })).not.toBeInTheDocument()
     expect(saveDocument).not.toHaveBeenCalled()

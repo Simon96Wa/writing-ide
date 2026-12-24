@@ -1645,6 +1645,10 @@
   }
 }
 
+::highlight(source-passage) {
+  background-color: rgb(255 148 45 / 55%);
+}
+
 .editor-content-shell {
   flex: 1 0 auto;
   min-height: 100%;

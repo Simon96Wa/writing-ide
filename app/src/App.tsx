@@ -746,12 +746,12 @@ function App({
   // Composer drafts deliberately live only for this App session. Sent snapshots
   // move into the existing UI-message/IndexedDB history path.
   const [pendingChatAttachments, setPendingChatAttachments] = useState<PendingWritingiAttachment[]>([])
-  const [pdfHighlightNavigation, setPdfHighlightNavigation] = useState<{
+  const [sourceNavigation, setSourceNavigation] = useState<{
     documentId: string
-    highlightId: string
-    pageNumber: number
     requestId: string
+    source: WritingiAttachmentSnapshot['source']
   } | null>(null)
+  const sourceRequestRef = useRef(0)
   const attachmentCaptureGenerationRef = useRef(0)
   const explorerAttachmentCapturesRef = useRef(new Map<string, string>())
   const [aiFeaturesPreference, setAiFeaturesPreference] = useState(loadAiFeaturesEnabled)
@@ -2496,17 +2496,19 @@ function App({
     }, openMode, false)
   }, [fileLookup, handleOpenFile])
 
-  const handleOpenPdfHighlight = useCallback((documentId: string, highlightId: string, pageNumber: number) => {
-    void (async () => {
-      await handleOpenFile({
-        id: documentId,
-        name: fileLookup.get(documentId) ?? documentId.split('/').at(-1) ?? documentId,
-        kind: 'file',
-      }, 'preview', false)
-      if (openTabsRef.current.some((tab) => tab.id === documentId && tab.kind === 'pdf')) {
-        setPdfHighlightNavigation({ documentId, highlightId, pageNumber, requestId: globalThis.crypto.randomUUID() })
-      }
-    })()
+  const handleOpenSource = useCallback(async (source: WritingiAttachmentSnapshot['source']) => {
+    const request = ++sourceRequestRef.current
+    setSourceNavigation(null)
+    const { documentId } = source
+    if (!documentId) return
+    await handleOpenFile({
+      id: documentId,
+      name: fileLookup.get(documentId) ?? documentId.split('/').at(-1) ?? documentId,
+      kind: 'file',
+    }, 'preview', false)
+    if (request === sourceRequestRef.current && openTabsRef.current.some((tab) => tab.id === documentId)) {
+      setSourceNavigation({ documentId, source, requestId: globalThis.crypto.randomUUID() })
+    }
   }, [fileLookup, handleOpenFile])
 
   const handleCreateFile = useCallback(async (parentId: string, name: string) => {
@@ -2816,7 +2818,7 @@ function App({
       tabIds.forEach((tabId) => delete next[tabId])
       return next
     })
-    setPdfHighlightNavigation((request) => request && closeTabIds.has(request.documentId) ? null : request)
+    setSourceNavigation((request) => request && closeTabIds.has(request.documentId) ? null : request)
 
     updateOpenTabs((prev) => {
       const nextTabs = prev.filter((tab) => !closeTabIds.has(tab.id))
@@ -3603,7 +3605,7 @@ function App({
                   onPdfMutation={handlePdfMutation}
                   persistedPdfRevisions={persistedPdfRevisions}
                   readPersistedPdf={readPersistedPdf}
-                  pdfHighlightNavigation={pdfHighlightNavigation}
+                  sourceNavigation={sourceNavigation}
                   highlightContextSelections={highlightContextSelections}
                   onHighlightContextSelectionChange={handleHighlightContextSelectionChange}
                   onSavedHighlightsChange={handleSavedHighlightsChange}
@@ -3665,13 +3667,13 @@ function App({
                   hasActiveEditableDocument={Boolean(activeTab && isEditableFile(activeTab.name))}
                   onStartNewThread={handleStartNewChatThread}
                   pendingAttachments={pendingChatAttachments}
-                  onAddChatSelection={(text) => {
+                  onAddChatSelection={(text, passage) => {
                     setPendingChatAttachments((attachments) => [...attachments, {
                       status: 'ready',
                       snapshot: {
                         version: 1,
                         id: `writingi-${globalThis.crypto.randomUUID()}`,
-                        source: { kind: 'chat-selection' },
+                        source: { kind: 'chat-selection', passage },
                         label: 'Selection from chat',
                         text,
                       },
@@ -3681,7 +3683,7 @@ function App({
                   onRemovePendingAttachment={handleRemovePendingChatAttachment}
                   getAttachmentTooltipPath={getChatAttachmentTooltipPath}
                   onOpenAttachmentDocument={handleOpenAttachmentDocument}
-                  onOpenPdfHighlight={handleOpenPdfHighlight}
+                  onOpenSource={handleOpenSource}
                   isAttachmentSnapshotPending={isAttachmentSnapshotPending}
                   attachmentBlockMessage={attachmentBlockMessage}
                   sendSelectionsImmediately={sendSelectionsImmediately}
