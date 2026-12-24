@@ -10,6 +10,7 @@ export const WRITINGI_ATTACHMENT_DATA_PART_TYPE = `data-${WRITINGI_ATTACHMENT_DA
 export const WRITINGI_ATTACHMENT_CONTENT_TYPE = 'application/vnd.writingi.snapshot+json'
 
 export type WritingiAttachmentSource =
+  | { kind: 'chat-selection'; documentId?: never; documentKind?: never }
   | {
       kind: 'active-document' | 'explorer-document'
       documentId: string
@@ -95,7 +96,7 @@ type CaptureExplorerDocumentOptions = CaptureActiveDocumentOptions & {
 
 const getActiveDocumentSource = (
   tab: Pick<OpenTab, 'id' | 'kind'>,
-): WritingiAttachmentSource => ({
+): Extract<WritingiAttachmentSource, { kind: 'active-document' | 'explorer-document' }> => ({
   kind: 'active-document',
   documentId: tab.id,
   documentKind: tab.kind === 'pdf' ? 'pdf' : 'text',
@@ -293,7 +294,9 @@ export const isWritingiAttachmentSnapshot = (
   const source = candidate.source as Partial<WritingiAttachmentSource> | undefined
 
   const hasDocumentId = typeof source?.documentId === 'string'
-  const hasValidSource = source?.kind === 'pdf-highlight'
+  const hasValidSource = source?.kind === 'chat-selection'
+    ? true
+    : source?.kind === 'pdf-highlight'
     ? hasDocumentId
       && source.documentKind === 'pdf'
       && typeof source.highlightId === 'string'

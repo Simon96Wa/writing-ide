@@ -791,10 +791,10 @@ function App({
       return
     }
 
-    const hasExplorerAttachment = pendingChatAttachments.some((attachment) => (
-      (attachment.status === 'ready' ? attachment.snapshot.source : attachment.source).kind === 'explorer-document'
-      && (attachment.status === 'ready' ? attachment.snapshot.source : attachment.source).documentId === capturedTab.id
-    ))
+    const hasExplorerAttachment = pendingChatAttachments.some((attachment) => {
+      const source = attachment.status === 'ready' ? attachment.snapshot.source : attachment.source
+      return source.kind === 'explorer-document' && source.documentId === capturedTab.id
+    })
     if (hasExplorerAttachment) {
       setPendingChatAttachments((attachments) => attachments.filter((attachment) => (
         (attachment.status === 'ready' ? attachment.snapshot.source : attachment.source).kind !== 'active-document'
@@ -3665,6 +3665,19 @@ function App({
                   hasActiveEditableDocument={Boolean(activeTab && isEditableFile(activeTab.name))}
                   onStartNewThread={handleStartNewChatThread}
                   pendingAttachments={pendingChatAttachments}
+                  onAddChatSelection={(text) => {
+                    setPendingChatAttachments((attachments) => [...attachments, {
+                      status: 'ready',
+                      snapshot: {
+                        version: 1,
+                        id: `writingi-${globalThis.crypto.randomUUID()}`,
+                        source: { kind: 'chat-selection' },
+                        label: 'Selection from chat',
+                        text,
+                      },
+                    }])
+                    handleFocusChatComposer()
+                  }}
                   onRemovePendingAttachment={handleRemovePendingChatAttachment}
                   getAttachmentTooltipPath={getChatAttachmentTooltipPath}
                   onOpenAttachmentDocument={handleOpenAttachmentDocument}

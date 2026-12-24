@@ -841,6 +841,23 @@ describe('App composition seam', () => {
     })
   })
 
+  it('adds a chat selection to the composer and allows removing it', async () => {
+    const { workspaceFileAccess } = createWorkspaceAccess()
+    render(<App workspaceFileAccess={workspaceFileAccess} />)
+    await waitFor(() => expect(chatPanelMock.mock.lastCall?.[0].onAddChatSelection).toBeTypeOf('function'))
+    const focusToken = chatPanelMock.mock.lastCall?.[0].composerFocusToken
+    act(() => chatPanelMock.mock.lastCall?.[0].onAddChatSelection('Exact chat passage'))
+    const props = chatPanelMock.mock.lastCall?.[0]
+    expect(props.pendingAttachments).toEqual([expect.objectContaining({
+      status: 'ready', snapshot: expect.objectContaining({
+        source: { kind: 'chat-selection' }, label: 'Selection from chat', text: 'Exact chat passage',
+      }),
+    })])
+    expect(props.composerFocusToken).toBe(focusToken + 1)
+    act(() => props.onRemovePendingAttachment(props.pendingAttachments[0].snapshot.id))
+    expect(chatPanelMock.mock.lastCall?.[0].pendingAttachments).toEqual([])
+  })
+
   it('adds a frozen editor selection, opens Chat, focuses the Composer, and removes only that attachment', async () => {
     const { workspaceFileAccess } = createWorkspaceAccess()
     localStorage.setItem(OPEN_TABS_KEY, JSON.stringify([

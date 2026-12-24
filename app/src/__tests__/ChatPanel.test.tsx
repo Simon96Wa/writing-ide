@@ -116,6 +116,7 @@ const renderChatPanel = ({
   supportsMessageDeletion = false,
   pendingAttachments = [],
   onRemovePendingAttachment = vi.fn(),
+  onAddChatSelection,
   getAttachmentTooltipPath,
   onOpenAttachmentDocument = vi.fn(),
   onOpenPdfHighlight = vi.fn(),
@@ -146,6 +147,7 @@ const renderChatPanel = ({
   supportsMessageDeletion?: boolean
   pendingAttachments?: PendingWritingiAttachment[]
   onRemovePendingAttachment?: (attachmentId: string) => void
+  onAddChatSelection?: (text: string) => void
   getAttachmentTooltipPath?: (documentId: string) => string
   onOpenAttachmentDocument?: (documentId: string, openMode?: 'preview' | 'locked') => void
   onOpenPdfHighlight?: (documentId: string, highlightId: string, pageNumber: number) => void
@@ -202,6 +204,7 @@ const renderChatPanel = ({
           hasActiveEditableDocument={hasActiveEditableDocument}
           pendingAttachments={pendingAttachments}
           onRemovePendingAttachment={onRemovePendingAttachment}
+          onAddChatSelection={onAddChatSelection}
           getAttachmentTooltipPath={getAttachmentTooltipPath}
           onOpenAttachmentDocument={onOpenAttachmentDocument}
           onOpenPdfHighlight={onOpenPdfHighlight}
@@ -342,6 +345,24 @@ describe('ChatPanel', () => {
       configurable: true,
       value: vi.fn(),
     })
+  })
+
+  it('adds selected message text to chat without sending it', async () => {
+    const onAddChatSelection = vi.fn()
+    renderChatPanel({ messages: [buildAssistantMessage('assistant-1', 'A useful passage.')], onAddChatSelection })
+    const text = await screen.findByText('A useful passage.')
+    const range = document.createRange()
+    range.selectNodeContents(text)
+    range.getBoundingClientRect = () => new DOMRect(10, 10, 100, 20)
+    const selection = window.getSelection()!
+    selection.removeAllRanges()
+    selection.addRange(range)
+    fireEvent.mouseUp(text)
+    const button = await screen.findByRole('button', { name: 'Add to chat' })
+    fireEvent.mouseDown(button)
+    fireEvent.click(button)
+    expect(onAddChatSelection).toHaveBeenCalledWith('A useful passage.')
+    expect(selection.isCollapsed).toBe(true)
   })
 
   it('keeps chat editing shortcuts from reaching the PDF.js window listener', async () => {

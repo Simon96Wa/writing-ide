@@ -5,6 +5,7 @@ import {
   ComposerPrimitive,
   MessagePrimitive,
   MessagePartPrimitive,
+  SelectionToolbarPrimitive,
   ThreadListItemPrimitive,
   ThreadListPrimitive,
   ThreadPrimitive,
@@ -71,6 +72,7 @@ type ChatPanelProps = {
   onStartNewThread?: () => void
   pendingAttachments?: readonly PendingWritingiAttachment[]
   onRemovePendingAttachment?: (attachmentId: string) => void
+  onAddChatSelection?: (text: string) => void
   getAttachmentTooltipPath?: (documentId: string) => string
   onOpenAttachmentDocument?: (documentId: string, openMode?: 'preview' | 'locked') => void
   onOpenPdfHighlight?: (documentId: string, highlightId: string, pageNumber: number) => void
@@ -274,25 +276,27 @@ const ChatHydrationPlaceholder = ({ scope }: { scope: 'overview' | 'thread' }) =
 const ChatMessageText = () => {
   return (
     <>
-      <MarkdownTextPrimitive
-        className="chat-markdown"
-        remarkPlugins={[remarkGfm, remarkMath]}
-        rehypePlugins={[rehypeKatex]}
-        defer
-        components={{
-          a: ({ children, href, ...props }) => (
-            <a
-              {...props}
-              className="chat-markdown-link"
-              href={href}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              {children}
-            </a>
-          ),
-        }}
-      />
+      <div data-aui-quote-selectable="true">
+        <MarkdownTextPrimitive
+          className="chat-markdown"
+          remarkPlugins={[remarkGfm, remarkMath]}
+          rehypePlugins={[rehypeKatex]}
+          defer
+          components={{
+            a: ({ children, href, ...props }) => (
+              <a
+                {...props}
+                className="chat-markdown-link"
+                href={href}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                {children}
+              </a>
+            ),
+          }}
+        />
+      </div>
       <MessagePartPrimitive.InProgress>
         <span className="chat-streaming-indicator" aria-label="Assistant response is streaming">
           ...
@@ -365,11 +369,13 @@ const ChatWritingiAttachmentData = ({
   if (!part || !isWritingiAttachmentSnapshot(part.data)) return null
   const isTextSelection = part.data.source.kind === 'editor-selection'
     || part.data.source.kind === 'pdf-selection'
+    || part.data.source.kind === 'chat-selection'
   const pdfHighlightSource = part.data.source.kind === 'pdf-highlight' ? part.data.source : null
   const pdfHighlightPageNumber = pdfHighlightSource?.pageNumber ?? null
   const isPdfHighlight = pdfHighlightPageNumber !== null
   const isDocumentAttachment = part.data.source.kind === 'active-document'
     || part.data.source.kind === 'explorer-document'
+  const documentId = isDocumentAttachment ? part.data.source.documentId : undefined
   const descriptionId = `chat-history-attachment-description-${part.data.id}`
 
   return (
@@ -380,18 +386,18 @@ const ChatWritingiAttachmentData = ({
         : `Attached source ${part.data.label}`}
       aria-describedby={descriptionId}
       data-tooltip={isDocumentAttachment
-        ? getAttachmentTooltipPath?.(part.data.source.documentId) ?? part.data.source.documentId
+        ? getAttachmentTooltipPath?.(documentId!) ?? documentId
         : part.data.text}
       data-tooltip-multiline={isDocumentAttachment ? undefined : 'true'}
       data-tooltip-placement="top"
       tabIndex={0}
       onClick={isDocumentAttachment
-        ? () => onDocumentAttachmentClick(part.data.source.documentId)
+        ? () => onDocumentAttachmentClick(documentId!)
         : pdfHighlightSource
           ? () => onOpenPdfHighlight?.(pdfHighlightSource.documentId, pdfHighlightSource.highlightId, pdfHighlightSource.pageNumber)
           : undefined}
       onDoubleClick={isDocumentAttachment
-        ? () => onDocumentAttachmentDoubleClick(part.data.source.documentId)
+        ? () => onDocumentAttachmentDoubleClick(documentId!)
         : undefined}
     >
       <span className="chat-attachment-card-label">{part.data.label}</span>
@@ -872,11 +878,13 @@ const ChatComposer = ({
             if (!snapshot) return null
             const isTextSelection = snapshot.source.kind === 'editor-selection'
               || snapshot.source.kind === 'pdf-selection'
+              || snapshot.source.kind === 'chat-selection'
             const pdfHighlightSource = snapshot.source.kind === 'pdf-highlight' ? snapshot.source : null
             const pdfHighlightPageNumber = pdfHighlightSource?.pageNumber ?? null
             const isPdfHighlight = pdfHighlightPageNumber !== null
             const isDocumentAttachment = snapshot.source.kind === 'active-document'
               || snapshot.source.kind === 'explorer-document'
+            const documentId = isDocumentAttachment ? snapshot.source.documentId : undefined
             const descriptionId = `chat-composer-attachment-description-${snapshot.id}`
 
             return (
@@ -887,18 +895,18 @@ const ChatComposer = ({
                   : undefined}
                 aria-describedby={isPdfHighlight ? descriptionId : undefined}
                 data-tooltip={isDocumentAttachment
-                  ? getAttachmentTooltipPath?.(snapshot.source.documentId) ?? snapshot.source.documentId
+                  ? getAttachmentTooltipPath?.(documentId!) ?? documentId
                   : snapshot.text}
                 data-tooltip-multiline={isDocumentAttachment ? undefined : 'true'}
                 data-tooltip-placement="top"
                 tabIndex={isPdfHighlight ? 0 : undefined}
                 onClick={isDocumentAttachment
-                  ? () => onDocumentAttachmentClick(snapshot.source.documentId)
+                  ? () => onDocumentAttachmentClick(documentId!)
                   : pdfHighlightSource
                     ? () => onOpenPdfHighlight?.(pdfHighlightSource.documentId, pdfHighlightSource.highlightId, pdfHighlightSource.pageNumber)
                     : undefined}
                 onDoubleClick={isDocumentAttachment
-                  ? () => onDocumentAttachmentDoubleClick(snapshot.source.documentId)
+                  ? () => onDocumentAttachmentDoubleClick(documentId!)
                   : undefined}
               >
                 <span className="chat-attachment-card-label"><AttachmentPrimitive.Name /></span>
@@ -1593,6 +1601,7 @@ export function ChatPanel({
   onStartNewThread,
   pendingAttachments = [],
   onRemovePendingAttachment,
+  onAddChatSelection,
   getAttachmentTooltipPath,
   onOpenAttachmentDocument,
   onOpenPdfHighlight,
@@ -1771,6 +1780,17 @@ export function ChatPanel({
       )}
       <div className="panel-body chat-panel-body">
         <ThreadPrimitive.Root className="chat-body">
+          {mode === 'thread' && onAddChatSelection ? (
+            <SelectionToolbarPrimitive.Root className="editor-ai-bubble-menu" role="toolbar" aria-label="Chat selection menu">
+              <button type="button" className="editor-ai-bubble-menu-command" onClick={() => {
+                const selection = window.getSelection()
+                const text = selection?.toString()
+                if (!text?.trim()) return
+                onAddChatSelection(text)
+                selection?.removeAllRanges()
+              }}>Add to chat</button>
+            </SelectionToolbarPrimitive.Root>
+          ) : null}
           {missingApiKeyMessage ? (
             <ChatSetupNotice
               message={missingApiKeyMessage}
