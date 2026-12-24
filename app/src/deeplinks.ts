@@ -1,11 +1,9 @@
 export type AppDeeplinkIntent =
   | 'open-settings'
-  | 'open-feedback'
   | 'open-help'
 
 const APP_DEEPLINKS: Record<string, AppDeeplinkIntent> = {
   '/open/settings': 'open-settings',
-  '/open/feedback': 'open-feedback',
   '/open/help': 'open-help',
 }
 

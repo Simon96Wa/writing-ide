@@ -6,9 +6,9 @@ The project has accumulated a test and orchestration surface that is now as larg
 
 The review baseline found 45 test files and 747 tests. Test, setup, and mock code totals approximately 22,500 lines, compared with approximately 21,800 lines of product code. A serial run took between 350 and 392 seconds in the measured environment, while only about 155 to 159 seconds were spent in test bodies. The remaining time was dominated by environment creation, global setup, imports, and runner overhead.
 
-The largest concentration is the application shell: it owns multiple state machines for Explorer Entries, Documents, tabs, persistence, saves, responsive Panels, connectivity, PWA behavior, Settings, and Project Feedback. Its 161-test suite repeatedly mounts broad UI integrations and overlaps tests already present at Panel, Adapter, Store, and utility seams.
+The largest concentration is the application shell: it owns multiple state machines for Explorer Entries, Documents, tabs, persistence, saves, responsive Panels, connectivity, PWA behavior, and Settings. Its 161-test suite repeatedly mounts broad UI integrations and overlaps tests already present at Panel, Adapter, Store, and utility seams.
 
-There are also verified obsolete production paths, test-only exports, an unused React Complex Tree mock, unreachable capability branches, and custom implementations for behavior already supplied by installed libraries. The most consequential examples are a retired workspace-scoped Project Feedback path, custom PDF initial-width arithmetic despite PDF.js `page-width`, duplicate panel-layout persistence callbacks despite react-resizable-panels' documented persistence API, and a global React Complex Tree interaction mock.
+There are also verified obsolete production paths, test-only exports, an unused React Complex Tree mock, unreachable capability branches, and custom implementations for behavior already supplied by installed libraries. The most consequential examples are custom PDF initial-width arithmetic despite PDF.js `page-width`, duplicate panel-layout persistence callbacks despite react-resizable-panels' documented persistence API, and a global React Complex Tree interaction mock.
 
 The refactoring must materially reduce runtime and maintenance cost without reopening established architectural decisions, weakening important regression coverage, or redesigning the recently changed chat runtime.
 
@@ -18,7 +18,7 @@ Refactor the project in measured, independently verifiable phases. First, make t
 
 Next, remove verified dead code and obsolete tests using the deletion test: if the code disappears and no equivalent logic has to reappear at a caller, it is removed rather than moved. Existing load-bearing Interfaces and Adapters remain intact, but obsolete operations are removed from them.
 
-Then deepen the modules that currently expose too many implementation details through the application shell. Workspace Session and save transitions, Project Feedback workflow, and responsive Panel behavior should each gain sufficient Depth to hide their state transitions behind a small product-facing Interface. Tests should target those Interfaces, with the application shell retaining only a small set of composition and wiring tracers.
+Then deepen the modules that currently expose too many implementation details through the application shell. Workspace Session and save transitions and responsive Panel behavior should each gain sufficient Depth to hide their state transitions behind a small product-facing Interface. Tests should target those Interfaces, with the application shell retaining only a small set of composition and wiring tracers.
 
 Finally, assess each Panel against its installed SDK. React Complex Tree continues to own generic tree interaction, Tiptap continues to own editor commands and extension behavior, PDF.js continues to own PDF rendering/navigation/scale/annotations, and react-resizable-panels continues to own resizing and layout persistence where its API satisfies the product requirement. Project-specific behavior remains application-owned and directly tested.
 
@@ -35,7 +35,6 @@ The recently changed chat implementation is excluded except for obsolete or flak
 7. As a reviewer, I want timing-sensitive failures exposed and corrected rather than hidden by global serial execution, so that green test runs remain trustworthy.
 8. As a reviewer, I want every skipped test to have an active purpose or be removed, so that the suite contains no abandoned expectations.
 9. As a maintainer, I want application tests to verify composition and wiring rather than repeat every child Module's matrix, so that changes remain local.
-10. As a maintainer, I want Project Feedback domain behavior tested at its workflow Interface, so that create, vote, update, delete, and conflict handling do not require a full application render.
 11. As a maintainer, I want Workspace and Document transitions concentrated in deep Modules, so that tab, save, rename, move, and close behavior are not distributed across many React states and refs.
 12. As a writer, I want all existing Workspace, Document, Favorite, checked-context, and tab behavior preserved, so that the refactoring does not change my work.
 13. As a writer, I want dirty Documents protected consistently when tabs, Explorer Entries, workspaces, or PWA updates would make them unavailable, so that content is not lost.
@@ -53,8 +52,6 @@ The recently changed chat implementation is excluded except for obsolete or flak
 25. As a writer, I want explicit PDF zoom, navigation, Find, Outline, permissions, Highlights, Ink, dirty state, and Save behavior preserved, so that the reader remains fully functional.
 26. As a contributor, I want PDF color mappings tested as pure data and only representative tool interactions mounted, so that palette variants do not repeatedly initialize the viewer.
 27. As a maintainer, I want one clear PDF.js bootstrap Seam, so that core and viewer loading responsibilities are not duplicated.
-28. As a maintainer, I want Project Feedback to use only its server-scoped Store and Adapter, so that a retired workspace-backed path no longer widens WorkspaceFileAccess.
-29. As a writer, I want Project Feedback available in both real and sample workspaces whenever the server is reachable, so that obsolete workspace capability checks do not block it.
 30. As a contributor, I want connectivity state to describe actual independent capabilities only, so that unreachable branches and duplicate fields disappear.
 31. As a maintainer, I want Settings consumed through React's external-store mechanism, so that the application does not maintain a second synchronization implementation.
 32. As a writer, I want model discovery and selection to continue using the server-discovered Gemini catalog, so that retired static test catalogs do not affect production.
@@ -92,7 +89,6 @@ The recently changed chat implementation is excluded except for obsolete or flak
 3. The global React Complex Tree mock is a second implementation of keyboard, focus, rename, and drag-and-drop behavior; an additional standalone mock is completely unused.
 4. The application component is a shallow orchestration surface for multiple state machines, and its tests repeat lower-level behavior through full renders.
 5. The same panel-layout handler is registered for continuous and completed layout changes, causing persistence and React-state updates during every pointer movement.
-6. Workspace-scoped Project Feedback load/save behavior has no production caller and contradicts the server-scoped design established by ADR 0008.
 
 ### Medium Priority
 
@@ -101,11 +97,9 @@ The recently changed chat implementation is excluded except for obsolete or flak
 3. PDF initial-fit arithmetic recreates the documented PDF.js `page-width` capability and hard-codes an eighty-percent width ratio.
 4. The PDF bootstrap path separately requests core and viewer loading even though the viewer path already establishes the core dependency.
 5. Explorer traversal and create-target decisions are duplicated across UI and Adapter code.
-6. Feedback create, merge, vote, edit, and delete orchestration is located in the application component and tested through approximately fourteen full application renders.
 7. Panel state is represented simultaneously as layout percentages, collapsed flags, and responsive visibility.
 8. Settings are manually mirrored from an external Store into React state.
 9. Three connectivity feature fields always have the same value, and one has no production consumer.
-10. Workspace Project Feedback support is represented as a capability even though it is always enabled for both workspace modes.
 11. Numerous production exports exist only to support direct tests rather than an actual product Interface.
 12. One-time migrations have significant code and test cost but no documented support cutoff.
 
@@ -119,7 +113,6 @@ The recently changed chat implementation is excluded except for obsolete or flak
 ### Verified Deletion or Internalization Candidates
 
 - The unused standalone React Complex Tree mock.
-- Workspace-scoped Project Feedback load and save functions, their dedicated tests, and the obsolete WorkspaceFileAccess operations and Adapter implementations they require.
 - The identity conversion helper that returns React Complex Tree items unchanged, and its matching test.
 - The unused chat-message text helper and its test.
 - The assistant transcript text projection used only by its own tests, while retaining the status-label behavior consumed by the UI.
@@ -131,7 +124,6 @@ The recently changed chat implementation is excluded except for obsolete or flak
 - The unused Gemini model lookup helper and production-hosted static model options used only as test fixtures.
 - The unused legacy IndexedDB writer functions, while retaining migration readers until their support policy changes.
 - Unused sample-workspace exported names.
-- The unreachable workspace Project Feedback capability and message.
 - The unused rewrite-suggestion availability field.
 - The skipped full-application chat streaming test.
 - The test-only anchored-match public Interface; unique behavior should remain covered through the production suggestion-resolution Interface.
@@ -139,7 +131,7 @@ The recently changed chat implementation is excluded except for obsolete or flak
 ## Implementation Decisions
 
 - ADRs 0001, 0004, 0006, 0007, 0008, 0010, 0011, 0012, 0013, and 0014 remain authoritative.
-- WorkspaceFileAccess remains the I/O Interface for workspace operations, with real and sample Adapters. The refactoring narrows the Interface by deleting obsolete Project Feedback operations; it does not replace the Interface.
+- WorkspaceFileAccess remains the I/O Interface for workspace operations, with real and sample Adapters.
 - React Complex Tree remains the Adapter and owner for generic Explorer hierarchy rendering, keyboard interaction, controlled focus and expansion, inline rename, and drag-and-drop.
 - Explorer product semantics remain application-owned: Explorer Entry collections, mutation eligibility, validation, checked context, Favorites, sample restrictions, and workspace mutations.
 - Tiptap remains the editor SDK. Native command chains, extension behavior, task-list operations, and editor-state subscriptions are preferred over custom equivalents.
@@ -150,7 +142,6 @@ The recently changed chat implementation is excluded except for obsolete or flak
 - Responsive product rules remain custom behavior but are localized in a deep Panel controller rather than spread across the application component.
 - React's external-store subscription API is preferred for Settings Store consumption instead of a manual subscription-to-state mirror.
 - The server-discovered Gemini model catalog remains the production authority. Static model lists used only as fixtures are moved into tests or removed.
-- Project Feedback remains server-scoped and independent of Explorer Entries. The existing ProjectFeedbackStore and server Adapter are retained.
 - Connectivity exposes only distinctions that exist in current behavior. New per-feature fields are introduced only when the features actually gain different availability rules.
 - PWA shell caching, file launch, and connectivity Modules retain their existing implementations because they already provide useful Depth and focused tests.
 - No legacy migration is removed solely because it appears old. Migration deletion requires a documented compatibility cutoff and an ADR update or superseding decision where applicable.
@@ -171,7 +162,6 @@ The recently changed chat implementation is excluded except for obsolete or flak
 - Editor prior art includes the suggestion matcher and placement Modules, Tiptap Markdown round-trip tests, and locked-range/Bubble Rewrite Request workflows.
 - PDF viewer tests target public PDF.js delegation and observable controls. Color conversion, permission interpretation, and other pure mappings are tested without mounting the viewer.
 - The local PDF fixture remains the version-pinned integration guard, but it must run in an environment appropriate for PDF.js and without unexplained warnings.
-- Feedback domain transitions are tested against the deep Feedback Board Module and ProjectFeedbackStore. Dialog tests cover visual state and input behavior; application tests cover only opening, closing, availability, and wiring.
 - PWA and connectivity matrices remain at their existing Module Interfaces. Application tests retain representative installation, update, offline, and reconnection tracers only.
 - Migration tests are organized by supported source version. Each supported migration needs one end-to-end proof and focused parser/normalization coverage, not repeated assertions at every UI layer.
 - Test deletions must identify which surviving test or library contract protects the behavior. Tests are not removed based on runtime alone.
@@ -190,7 +180,6 @@ The recently changed chat implementation is excluded except for obsolete or flak
 
 ### Phase B: Verified Deletion
 
-- Implement existing issue 181 for the obsolete workspace-scoped Project Feedback path instead of creating a duplicate ticket.
 - Delete or internalize the verified unused symbols and tests.
 - Remove unreachable capability fields and branches.
 - Remove the abandoned skipped chat seam test without changing the chat runtime.
@@ -200,7 +189,6 @@ The recently changed chat implementation is excluded except for obsolete or flak
 - Reuse issue 182 for unified unsaved Document departure.
 - Reuse issue 184 for the Explorer Entry working set.
 - Reuse issue 185 for semantic Explorer mutations after issue 184.
-- Introduce a deep Feedback Board workflow Module.
 - Introduce a deep responsive Panel controller.
 - Concentrate remaining Workspace Session and save transitions only where existing issues do not already cover them.
 - Reduce application tests as each Module becomes authoritative.
@@ -211,7 +199,7 @@ The recently changed chat implementation is excluded except for obsolete or flak
 - Editor: remove upstream Tiptap command matrices, retain project-owned contracts, and resolve asynchronous React warnings.
 - PDF: resolve the initial-width decision, delegate to PDF.js when approved, simplify bootstrap, and reduce repeated viewer mounts.
 - Settings: use the external-store subscription mechanism and remove test-only model APIs.
-- Feedback and PWA: move matrices to their deepest existing Module Interfaces and retain only application wiring tracers.
+- PWA: move matrices to their deepest existing Module Interfaces and retain only application wiring tracers.
 
 ### Phase E: Migration and Final Proof
 
@@ -221,7 +209,6 @@ The recently changed chat implementation is excluded except for obsolete or flak
 
 ## Existing Backlog Coverage
 
-- Issue 181 already covers removal of workspace-scoped Project Feedback access. It should be implemented and referenced by this PRD, not recreated.
 - Issue 182 already covers unifying unsaved Document departure across tabs, Explorer Entries, workspace replacement, and PWA updates.
 - Issue 184 already covers deriving Explorer Entries from one working set.
 - Issue 185 already covers concentrating Explorer item semantics and mutations and is correctly blocked by issue 184.
@@ -237,8 +224,6 @@ The following is a planning inventory, not an approved or published issue list. 
 2. **AFK — Replace the global React Complex Tree implementation mock.** Delete the unused mock, scope any small Adapter double, and retain a representative real-library contract.
 3. **AFK — Stabilize asynchronous application and editor tests.** Remove unawaited updates and prove repeatability without blanket timeout increases.
 4. **AFK — Remove verified test-only and unreachable APIs.** Delete low-risk dead exports, capability branches, and the skipped chat seam test while preserving production behavior.
-5. **Existing AFK issue 181 — Remove workspace-scoped Project Feedback access.** Do not create a duplicate.
-6. **AFK — Deepen the Project Feedback workflow.** Move workflow state behind its Store-facing Module and replace full-application matrices with workflow, dialog, and wiring tests; blocked by issue 181 where their changes overlap.
 7. **AFK — Stop continuous panel-layout persistence.** Use the completed-layout SDK callback and preserve the current stored layout contract.
 8. **AFK — Deepen responsive Panel state.** Consolidate layout, collapse, visibility, focus, and persistence transitions; follows the callback correction.
 9. **Existing AFK issue 182 — Unify unsaved Document departure.** Reuse the current ticket.
@@ -256,8 +241,8 @@ The following is a planning inventory, not an approved or published issue list. 
 ## Out of Scope
 
 - Redesigning the assistant-ui chat runtime, thread persistence, background orchestration, or provider ownership established by ADR 0014.
-- Replacing WorkspaceFileAccess, React Complex Tree, Tiptap, PDF.js, react-resizable-panels, or the existing ProjectFeedbackStore with new frameworks.
-- Changing writer-visible Workspace, Explorer, Editor, PDF, Feedback, Settings, PWA, or offline behavior except where an explicit HITL decision approves a clarified requirement.
+- Replacing WorkspaceFileAccess, React Complex Tree, Tiptap, PDF.js, or react-resizable-panels with new frameworks.
+- Changing writer-visible Workspace, Explorer, Editor, PDF, Settings, PWA, or offline behavior except where an explicit HITL decision approves a clarified requirement.
 - Removing legacy migrations without an approved compatibility cutoff.
 - Adding broad new product features while performing the refactoring.
 - Treating bundle-size optimization as the primary objective. Lazy loading is optional follow-up work after complexity and test runtime have been reduced.
@@ -266,7 +251,7 @@ The following is a planning inventory, not an approved or published issue list. 
 ## Further Notes
 
 - The review found no Critical severity defect. The dominant risks are slow feedback, false confidence from SDK mocks, shallow orchestration, obsolete code paths, and React lifecycle warnings.
-- Existing strong architecture should be preserved: WorkspaceFileAccess has real Adapters; React Complex Tree owns generic Explorer interaction; Tiptap commands are used natively; PDF.js owns the reader; the Gemini catalog is server-discovered; Project Feedback is server-scoped; and PWA/connectivity behavior already lives in relatively deep Modules.
+- Existing strong architecture should be preserved: WorkspaceFileAccess has real Adapters; React Complex Tree owns generic Explorer interaction; Tiptap commands are used natively; PDF.js owns the reader; the Gemini catalog is server-discovered; and PWA/connectivity behavior already lives in relatively deep Modules.
 - The recommended order is test topology, verified deletion, deep application Modules, Panel-specific SDK alignment, then migration decisions and final proof.
 - The deletion test applies throughout: if removal requires equivalent logic to be recreated in a caller, the original Module may have useful Depth and should be retained or improved instead of deleted.
 - Tests form part of an Interface's cost. A broad Interface that requires many mocks and repeated full renders is evidence that the Module is too shallow or the test Seam is too low.

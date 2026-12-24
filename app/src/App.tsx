@@ -98,7 +98,6 @@ import { EditorConfirmDialog, EditorPanel } from './components/EditorPanel'
 import { ChatPanel, type ImmediateSelection } from './components/ChatPanel'
 import { GlobalTooltipLayer } from './components/GlobalTooltipLayer'
 import { AssistantSettingsDialog } from './components/AssistantSettingsDialog'
-import { ProjectFeedbackDialog } from './components/ProjectFeedbackDialog'
 import { OfflineAppInstallBanner } from './components/OfflineAppInstallBanner'
 import { OfflineAppUpdateBanner } from './components/OfflineAppUpdateBanner'
 import { suggestionStore } from './suggestions/store'
@@ -136,12 +135,6 @@ import {
   saveCachedAssistantModelCatalog,
   type AssistantModelOption,
 } from './assistant/model-catalog'
-import { getBrowserId } from './feedback/browser-identity'
-import { browserProjectFeedbackStore, type ProjectFeedbackStore } from './feedback/project-feedback-store'
-import {
-  createProjectFeedbackWorkflow,
-  type ProjectFeedbackWorkflow,
-} from './feedback/project-feedback-workflow'
 import {
   getWorkspaceCapabilities,
   SAMPLE_WORKSPACE_READ_ONLY_MESSAGE,
@@ -185,7 +178,6 @@ type AppProps = {
   chatApi?: string
   workspaceFileAccess?: WorkspaceFileAccess
   sampleWorkspaceEnabled?: boolean
-  projectFeedbackStore?: ProjectFeedbackStore
   offlineAppOrchestrator?: OfflineAppOrchestrator
   pwaFileLaunchQueue?: PwaFileLaunchQueue
   connectivityCapabilities?: ConnectivityCapabilities
@@ -512,7 +504,6 @@ function App({
   chatApi,
   workspaceFileAccess = browserWorkspaceFileAccess,
   sampleWorkspaceEnabled,
-  projectFeedbackStore = browserProjectFeedbackStore,
   offlineAppOrchestrator,
   pwaFileLaunchQueue,
   connectivityCapabilities,
@@ -572,29 +563,7 @@ function App({
     loadCachedAssistantModelCatalog(assistantSettings.apiKey)?.models ?? [],
   )
   const [modelCatalogMessage, setModelCatalogMessage] = useState<string | null>(null)
-  const [browserId] = useState(() => getBrowserId())
-  const [isProjectFeedbackOpen, setIsProjectFeedbackOpen] = useState(false)
   const [isAssistantSettingsOpen, setIsAssistantSettingsOpen] = useState(false)
-  const [hasProjectFeedbackDraft, setHasProjectFeedbackDraft] = useState(false)
-  const projectFeedbackWorkflowRef = useRef<ProjectFeedbackWorkflow | null>(null)
-  const projectFeedbackWorkflow = projectFeedbackWorkflowRef.current ?? (
-    projectFeedbackWorkflowRef.current = createProjectFeedbackWorkflow({
-      store: projectFeedbackStore,
-      browserId,
-      getAvailability: () => {
-        const state = connectivityRef.current?.getState()
-        return {
-          isAvailable: state?.isAvailable ?? false,
-          unavailableMessage: state?.unavailableMessage ?? null,
-        }
-      },
-    })
-  )
-  const projectFeedbackState = useSyncExternalStore(
-    projectFeedbackWorkflow.subscribe,
-    projectFeedbackWorkflow.getState,
-    projectFeedbackWorkflow.getState,
-  )
   const [initialSuggestionState] = useState(() => suggestionStore.getState())
   const [selectedChatThreadId, setSelectedChatThreadId] = useState<string | undefined>()
   const [chatThreadListError, setChatThreadListError] = useState<string | null>(null)
@@ -1330,15 +1299,6 @@ function App({
     }
   }, [assistantSettings.apiKey, connectivityState.isAvailable])
 
-  useEffect(() => {
-    if (!isProjectFeedbackOpen || !connectivityState.isAvailable) {
-      return
-    }
-
-    void projectFeedbackWorkflow.load()
-    return projectFeedbackWorkflow.cancelLoad
-  }, [connectivityState.isAvailable, isProjectFeedbackOpen, projectFeedbackWorkflow])
-
   const buildChatRequestBody = useCallback(async () => {
     await promptConfigStore.hydrate()
     const settings = assistantSettingsStore.getState().settings
@@ -1519,32 +1479,6 @@ function App({
       }
     }
   }, [applyPanelEvent])
-
-  const closeProjectFeedback = useCallback(() => {
-    if (!isProjectFeedbackOpen) {
-      return true
-    }
-
-    if (
-      hasProjectFeedbackDraft
-      && !window.confirm('You have unsaved feedback text. Discard it and close the feedback board?')
-    ) {
-      return false
-    }
-
-    setIsProjectFeedbackOpen(false)
-    setHasProjectFeedbackDraft(false)
-    return true
-  }, [hasProjectFeedbackDraft, isProjectFeedbackOpen])
-
-  const closeUtilityDialogs = useCallback(() => {
-    if (!closeProjectFeedback()) {
-      return false
-    }
-
-    setIsAssistantSettingsOpen(false)
-    return true
-  }, [closeProjectFeedback])
 
   const handleLayout = useCallback((nextLayout: Record<string, number>) => {
     applyPanelEvent({ type: 'resize-completed', layout: nextLayout })
@@ -2296,10 +2230,7 @@ function App({
   }, [getDocumentDepartureController])
 
   const handleOpenSampleWorkspace = useCallback(() => {
-    if (!closeUtilityDialogs()) {
-      return
-    }
-
+    setIsAssistantSettingsOpen(false)
     if (workspaceMode === 'sample') {
       return
     }
@@ -2307,13 +2238,10 @@ function App({
     requestWorkspaceSwitch('sample', async () => {
       await showSampleWorkspace()
     })
-  }, [closeUtilityDialogs, requestWorkspaceSwitch, showSampleWorkspace, workspaceMode])
+  }, [requestWorkspaceSwitch, showSampleWorkspace, workspaceMode])
 
   const handleToggleSampleWorkspace = useCallback(() => {
-    if (!closeUtilityDialogs()) {
-      return
-    }
-
+    setIsAssistantSettingsOpen(false)
     if (workspaceMode === 'sample') {
       if (hasRestorableExplorerEntriesRef.current) {
         void restoreRealWorkspace()
@@ -2325,7 +2253,7 @@ function App({
     }
 
     handleOpenSampleWorkspace()
-  }, [closeUtilityDialogs, handleOpenSampleWorkspace, restoreRealWorkspace, showEmptyWorkspace, workspaceMode])
+  }, [handleOpenSampleWorkspace, restoreRealWorkspace, showEmptyWorkspace, workspaceMode])
 
   const handleRequestAddDirectory = useCallback(() => {
     if (workspaceMode === 'real' && tree) {
@@ -3103,15 +3031,12 @@ function App({
   ])
 
   const handleMenuTogglePanel = useCallback((panelId: PanelId) => {
-    if (!closeUtilityDialogs()) {
-      return
-    }
-
+    setIsAssistantSettingsOpen(false)
     handleTogglePanel(panelId)
-  }, [closeUtilityDialogs, handleTogglePanel])
+  }, [handleTogglePanel])
 
   const handleOpenPromptBuilder = useCallback(() => {
-    if (!closeUtilityDialogs()) return
+    setIsAssistantSettingsOpen(false)
     if (!openTabsRef.current.some((tab) => tab.id === PROMPT_BUILDER_TAB_ID)) {
       updateOpenTabs((tabs) => [...tabs, {
         id: PROMPT_BUILDER_TAB_ID,
@@ -3124,32 +3049,11 @@ function App({
     }
     setActiveTabId(PROMPT_BUILDER_TAB_ID)
     if (!panelState.visibility.editor) handleTogglePanel('editor')
-  }, [closeUtilityDialogs, handleTogglePanel, panelState.visibility.editor, updateOpenTabs])
-
-  const handleOpenProjectFeedback = useCallback(() => {
-    if (!connectivityState.isAvailable) {
-      return
-    }
-    setIsAssistantSettingsOpen(false)
-    setIsProjectFeedbackOpen(true)
-  }, [connectivityState.isAvailable])
-
-  const handleToggleProjectFeedback = useCallback(() => {
-    if (isProjectFeedbackOpen) {
-      closeProjectFeedback()
-      return
-    }
-
-    handleOpenProjectFeedback()
-  }, [closeProjectFeedback, handleOpenProjectFeedback, isProjectFeedbackOpen])
+  }, [handleTogglePanel, panelState.visibility.editor, updateOpenTabs])
 
   const handleOpenAssistantSettings = useCallback(() => {
-    if (!closeProjectFeedback()) {
-      return
-    }
-
     setIsAssistantSettingsOpen(true)
-  }, [closeProjectFeedback])
+  }, [])
 
   const handleToggleAssistantSettings = useCallback(() => {
     if (isAssistantSettingsOpen) {
@@ -3161,14 +3065,14 @@ function App({
   }, [handleOpenAssistantSettings, isAssistantSettingsOpen])
 
   const handleHomeClick = useCallback(() => {
-    const hasSettingsMenuViewOpen = isAssistantSettingsOpen || isProjectFeedbackOpen || workspaceMode === 'sample'
+    const hasSettingsMenuViewOpen = isAssistantSettingsOpen || workspaceMode === 'sample'
 
     if (!hasSettingsMenuViewOpen) {
       resetPanelLayout()
       return
     }
 
-    if (!closeUtilityDialogs()) return
+    setIsAssistantSettingsOpen(false)
 
     if (workspaceMode === 'sample') {
       if (hasRestorableExplorerEntriesRef.current) void restoreRealWorkspace()
@@ -3178,9 +3082,7 @@ function App({
 
     showAllPanels()
   }, [
-    closeUtilityDialogs,
     isAssistantSettingsOpen,
-    isProjectFeedbackOpen,
     resetPanelLayout,
     restoreRealWorkspace,
     showAllPanels,
@@ -3193,14 +3095,11 @@ function App({
       case 'open-settings':
         handleOpenAssistantSettings()
         return
-      case 'open-feedback':
-        handleOpenProjectFeedback()
-        return
       case 'open-help':
         handleOpenSampleWorkspace()
         return
     }
-  }, [handleOpenAssistantSettings, handleOpenProjectFeedback, handleOpenSampleWorkspace])
+  }, [handleOpenAssistantSettings, handleOpenSampleWorkspace])
 
   const consumeDeeplinkHash = useCallback(() => {
     const intent = parseAppDeeplink(window.location.hash)
@@ -3461,14 +3360,6 @@ function App({
             onTogglePanel={handleMenuTogglePanel}
             onOpenHelp={handleToggleSampleWorkspace}
             isHelpActive={workspaceMode === 'sample'}
-            onOpenFeedback={handleToggleProjectFeedback}
-            isFeedbackDisabled={!connectivityState.isAvailable}
-            feedbackTooltip={
-              connectivityState.isAvailable
-                ? 'Feedback'
-                : (connectivityState.unavailableMessage ?? 'Project feedback is unavailable.')
-            }
-            isFeedbackOpen={isProjectFeedbackOpen}
             onOpenSettings={handleToggleAssistantSettings}
             isSettingsOpen={isAssistantSettingsOpen}
             onOpenPromptBuilder={handleOpenPromptBuilder}
@@ -3864,24 +3755,6 @@ function App({
           onMigrate={assistantSettingsStore.migrateApiKey}
           onRemove={assistantSettingsStore.removeApiKey}
           onRetry={assistantSettingsStore.retry}
-        />
-        <ProjectFeedbackDialog
-          isOpen={isProjectFeedbackOpen}
-          isLoading={projectFeedbackState.status === 'loading'}
-          unavailableMessage={connectivityState.isAvailable
-            ? null
-            : connectivityState.unavailableMessage}
-          browserId={browserId}
-          entries={projectFeedbackState.file.entries}
-          errorMessage={projectFeedbackState.errorMessage}
-          mutationErrorMessage={projectFeedbackState.mutationErrorMessage}
-          pendingMutationCount={projectFeedbackState.pendingMutationCount}
-          onCreateEntry={projectFeedbackWorkflow.create}
-          onDeleteEntry={projectFeedbackWorkflow.delete}
-          onToggleUpvote={projectFeedbackWorkflow.toggleUpvote}
-          onUpdateEntry={projectFeedbackWorkflow.update}
-          onDraftChange={setHasProjectFeedbackDraft}
-          onClose={closeProjectFeedback}
         />
         <GlobalTooltipLayer />
       </div>

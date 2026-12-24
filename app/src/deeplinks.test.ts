@@ -5,7 +5,6 @@ import { getAppDeeplinkHash, parseAppDeeplink } from './deeplinks'
 describe('parseAppDeeplink', () => {
   it('parses the supported app deeplinks into intents', () => {
     expect(parseAppDeeplink('#/open/settings')).toBe('open-settings')
-    expect(parseAppDeeplink('#/open/feedback')).toBe('open-feedback')
     expect(parseAppDeeplink('#/open/help')).toBe('open-help')
   })
 
@@ -39,10 +38,10 @@ describe('getAppDeeplinkHash', () => {
   it('accepts same-document absolute urls that point at supported deeplinks', () => {
     expect(
       getAppDeeplinkHash(
-        'https://example.com/workspace?mode=editor#/open/feedback',
+        'https://example.com/workspace?mode=editor#/open/settings',
         currentLocation,
       ),
-    ).toBe('#/open/feedback')
+    ).toBe('#/open/settings')
   })
 
   it('ignores external or unsupported urls', () => {

@@ -46,7 +46,6 @@ vi.mock('../components/EditorPanel', () => ({
 }))
 vi.mock('../components/ChatPanel', () => ({ ChatPanel: () => null }))
 vi.mock('../components/AssistantSettingsDialog', () => ({ AssistantSettingsDialog: () => null }))
-vi.mock('../components/ProjectFeedbackDialog', () => ({ ProjectFeedbackDialog: () => null }))
 vi.mock('../components/GlobalTooltipLayer', () => ({ GlobalTooltipLayer: () => null }))
 
 describe('App panel layout persistence seam', () => {

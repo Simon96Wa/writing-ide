@@ -9,10 +9,6 @@ type MenuBarProps = {
   onTogglePanel: (panelId: PanelId) => void
   onOpenHelp: () => void
   isHelpActive: boolean
-  onOpenFeedback: () => void
-  isFeedbackDisabled: boolean
-  feedbackTooltip: string
-  isFeedbackOpen: boolean
   onOpenSettings: () => void
   isSettingsOpen: boolean
   onOpenPromptBuilder: () => void
@@ -28,10 +24,6 @@ export function MenuBar({
   onTogglePanel,
   onOpenHelp,
   isHelpActive,
-  onOpenFeedback,
-  isFeedbackDisabled,
-  feedbackTooltip,
-  isFeedbackOpen,
   onOpenSettings,
   isSettingsOpen,
   onOpenPromptBuilder,
@@ -120,21 +112,6 @@ export function MenuBar({
             <path d="M9.09 9a3 3 0 1 1 5.82 1c0 2-3 3-3 3"/>
             <path d="M12 17h.01"/>
             <circle cx="12" cy="12" r="10"/>
-          </svg>
-        </button>
-        <button
-          type="button"
-          className={`menu-icon ${isFeedbackOpen ? 'is-active' : ''}`}
-          aria-label="Feedback"
-          data-tooltip={feedbackTooltip}
-          data-tooltip-placement="right"
-          disabled={isFeedbackDisabled}
-          onClick={onOpenFeedback}
-        >
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M21 15a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
-            <path d="M8 9h8"/>
-            <path d="M8 13h5"/>
           </svg>
         </button>
         <button

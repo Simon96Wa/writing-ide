@@ -9,7 +9,6 @@ import type { WorkspaceFileAccess, WorkspaceSnapshot } from '../utils/file-acces
 import type { OfflineAppOrchestrator, OfflineAppState } from '../pwa/offline-app'
 import type { PwaFileLaunchQueue } from '../pwa/file-launch'
 import type { ConnectivityCapabilities, ConnectivityState } from '../connectivity/capabilities'
-import type { ProjectFeedbackStore } from '../feedback/project-feedback-store'
 import { assistantSettingsStore } from '../settings/store'
 import { suggestionStore } from '../suggestions/store'
 import { PromptBuilder } from '../components/PromptBuilder'
@@ -135,17 +134,6 @@ vi.mock('../components/AssistantSettingsDialog', () => ({
   AssistantSettingsDialog: () => null,
 }))
 
-vi.mock('../components/ProjectFeedbackDialog', () => ({
-  ProjectFeedbackDialog: (props: any) => (
-    props.isOpen ? (
-      <section role="dialog" aria-label="Project Feedback">
-        <output aria-label="Feedback availability">{props.unavailableMessage ?? 'available'}</output>
-        <button type="button" onClick={props.onClose}>Close feedback</button>
-      </section>
-    ) : null
-  ),
-}))
-
 vi.mock('../components/GlobalTooltipLayer', () => ({ GlobalTooltipLayer: () => null }))
 
 vi.mock('../assistant-ui/chat-runtime', async (importOriginal) => ({
@@ -229,15 +217,6 @@ const createConnectivityCapabilities = (state: ConnectivityState): ConnectivityC
   checkServer: async () => undefined,
   dismissReconnectedNotice: () => undefined,
 })
-
-const createProjectFeedbackStore = () => {
-  const load = vi.fn(async () => ({ version: 1 as const, entries: [] }))
-  const projectFeedbackStore: ProjectFeedbackStore = {
-    load,
-    save: vi.fn(async (entries) => ({ version: 1 as const, entries })),
-  }
-  return { projectFeedbackStore, load }
-}
 
 const setViewportWidth = (width: number) => {
   Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: width })
@@ -1748,7 +1727,6 @@ describe('App composition seam', () => {
 
     expect(screen.getByText('Offline · Local work remains available. AI is unavailable.')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Explorer' })).toBeEnabled()
-    expect(screen.getByRole('button', { name: 'Feedback' })).toBeDisabled()
     expect(screen.getByLabelText('Assistant availability')).toHaveTextContent('unavailable')
     expect(screen.getByLabelText('Chat availability')).toHaveTextContent('Local work remains available')
 
@@ -1759,34 +1737,6 @@ describe('App composition seam', () => {
     expect(explorerPanelMock.mock.lastCall?.[0].checkedFiles).toEqual(new Set(['project/draft.md']))
     expect(chatPanelMock.mock.lastCall?.[0].onBeforeSend('Review this')).toBe(false)
     expect(chatPanelMock.mock.lastCall?.[0].pendingAttachments).toHaveLength(1)
-  })
-
-  it('opens and closes Project Feedback through the application launch path without starting a request', async () => {
-    const { projectFeedbackStore, load } = createProjectFeedbackStore()
-    const connectivityCapabilities = createConnectivityCapabilities({
-      browserOnline: true,
-      serverReachable: true,
-      isOffline: false,
-      isAvailable: true,
-      unavailableMessage: null,
-      showReconnectedNotice: false,
-    })
-    const user = userEvent.setup()
-
-    render(
-      <App
-        projectFeedbackStore={projectFeedbackStore}
-        connectivityCapabilities={connectivityCapabilities}
-      />,
-    )
-
-    await user.click(screen.getByRole('button', { name: 'Feedback' }))
-
-    expect(await screen.findByRole('dialog', { name: 'Project Feedback' })).toBeInTheDocument()
-    expect(load).toHaveBeenCalledOnce()
-
-    await user.click(screen.getByRole('button', { name: 'Close feedback' }))
-    expect(screen.queryByRole('dialog', { name: 'Project Feedback' })).not.toBeInTheDocument()
   })
 
   it('shows the sample project files in the Explorer when no real entry can be restored', async () => {
