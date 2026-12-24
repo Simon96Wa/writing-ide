@@ -886,7 +886,7 @@ export function ExplorerPanel({
     event.stopPropagation()
   }, [focusedItem, mergedTreeData, openItemContextMenu])
 
-  const startCreateFlow = useCallback((kind: ExplorerCreateKind, targetParentIdOverride?: string) => {
+  const startCreateFlow = useCallback((kind: ExplorerCreateKind, targetParentId: string) => {
     if (!tree) {
       return
     }
@@ -899,14 +899,13 @@ export function ExplorerPanel({
     setContextMenu(null)
 
     if (placeholderItem) {
+      if (placeholderItem.name !== undefined) return
       setSelectedItems([placeholderItem.id])
       setPendingRenameItemId(placeholderItem.id)
       setPendingRevealItemId(placeholderItem.id)
       return
     }
 
-    const targetParentId = targetParentIdOverride
-      ?? resolveCreateTargetParentId(tree, selectedItems[0] ?? null)
     expandItemById(targetParentId)
 
     const nextPlaceholder = createPlaceholderItem(targetParentId, kind)
@@ -914,7 +913,7 @@ export function ExplorerPanel({
     setSelectedItems([nextPlaceholder.id])
     setPendingRenameItemId(nextPlaceholder.id)
     setPendingRevealItemId(nextPlaceholder.id)
-  }, [expandItemById, placeholderItem, selectedItems, showToast, tree, workspaceCapabilities.canCreate])
+  }, [expandItemById, placeholderItem, showToast, tree, workspaceCapabilities.canCreate])
 
   const handleDeleteItem = useCallback((itemId: string) => {
     if (!tree) {
@@ -1043,6 +1042,8 @@ export function ExplorerPanel({
       return
     }
 
+    if (placeholderItem.name !== undefined) return
+
     const validationError = validateExplorerItemName(name)
     if (validationError) {
       showToast(validationError)
@@ -1051,6 +1052,7 @@ export function ExplorerPanel({
     }
 
     const normalizedName = normalizeCreateName(name, placeholderItem.kind)
+    setPlaceholderItem({ ...placeholderItem, name: normalizedName })
     try {
       if (placeholderItem.kind === 'file') {
         const createdFile = await onCreateFile(placeholderItem.parentId, normalizedName)
@@ -1092,7 +1094,7 @@ export function ExplorerPanel({
   ])
 
   const handleAbortRenamingItem = useCallback((item: TreeItem) => {
-    if (placeholderItem && String(item.index) === placeholderItem.id) {
+    if (placeholderItem && placeholderItem.name === undefined && String(item.index) === placeholderItem.id) {
       removePlaceholderItem()
     }
   }, [placeholderItem, removePlaceholderItem])
@@ -1209,40 +1211,26 @@ export function ExplorerPanel({
   const directoryActionLabel = directoryIds.length ? 'Open another directory' : 'Open directory'
   const canRefreshWorkspace =
     workspaceCapabilities.canRefresh && Boolean(tree) && status !== 'loading'
-  // Header creation is only meaningful when the selected item resolves into an
-  // opened Directory. File Entries live in the separate Files collection and
-  // do not provide a writable parent for sibling creation.
+  // Only opened Directories provide writable parents for creation.
   const createDirectoryIds = directoryIds.length
     ? directoryIds
     : tree && tree.id !== EXPLORER_ENTRIES_ID
       ? [tree.id]
       : []
-  const headerCreateTargetParentId = tree
-    ? resolveCreateTargetParentId(tree, selectedItems[0] ?? null)
-    : null
-  const canCreateInHeaderContext = Boolean(tree && isExplorerCreateEligible({
-    tree,
-    targetParentId: headerCreateTargetParentId,
-    directoryEntryIds: new Set(createDirectoryIds),
-    canCreate: workspaceCapabilities.canCreate,
-  }))
-  const showCreateActions = workspaceCapabilities.canCreate
-  const showLegacyHeaderCreateActions = Boolean(
-    showCreateActions && tree && tree.id !== EXPLORER_ENTRIES_ID,
-  )
   const handleDirectorySectionWhitespaceContextMenu = useCallback((
     event: MouseEvent<HTMLElement>,
   ) => {
-    if (
-      !tree
-      || !headerCreateTargetParentId
-      || !isExplorerCreateEligible({
-        tree,
-        targetParentId: headerCreateTargetParentId,
-        directoryEntryIds: new Set(createDirectoryIds),
-        canCreate: workspaceCapabilities.canCreate,
-      })
-    ) {
+    if (!tree) {
+      return
+    }
+
+    const targetParentId = resolveCreateTargetParentId(tree, selectedItems[0] ?? null)
+    if (!isExplorerCreateEligible({
+      tree,
+      targetParentId,
+      directoryEntryIds: new Set(createDirectoryIds),
+      canCreate: workspaceCapabilities.canCreate,
+    })) {
       return
     }
 
@@ -1259,7 +1247,7 @@ export function ExplorerPanel({
     event.stopPropagation()
     setContextMenu({
       itemId: DIRECTORY_COLLECTION_ID,
-      targetParentId: headerCreateTargetParentId,
+      targetParentId,
       x: event.clientX,
       y: event.clientY,
       triggerElement: null,
@@ -1267,23 +1255,13 @@ export function ExplorerPanel({
   }, [
     createDirectoryIds,
     sectionState.directories,
-    headerCreateTargetParentId,
+    selectedItems,
     tree,
     workspaceCapabilities.canCreate,
   ])
   const headerContent = (
     <div className="explorer-header-actions" aria-label="Explorer actions">
       <span className="explorer-header-label">Explorer</span>
-      {showLegacyHeaderCreateActions ? (
-        <div className="explorer-action-toolbar">
-          <button type="button" className="action-button action-button--icon action-button--chrome" onClick={() => { setSearchQuery(''); startCreateFlow('file', headerCreateTargetParentId ?? undefined) }} aria-label="New file" data-tooltip="New file" disabled={!canCreateInHeaderContext || status === 'loading'}>
-            <NewFileIcon />
-          </button>
-          <button type="button" className="action-button action-button--icon action-button--chrome" onClick={() => { setSearchQuery(''); startCreateFlow('directory', headerCreateTargetParentId ?? undefined) }} aria-label="New folder" data-tooltip="New folder" disabled={!canCreateInHeaderContext || status === 'loading'}>
-            <NewFolderIcon />
-          </button>
-        </div>
-      ) : null}
       {workspaceMode !== 'sample' ? (
         <button
           type="button"
@@ -1329,8 +1307,7 @@ export function ExplorerPanel({
           aria-label={`${isDirectoryNode(node) ? 'Reveal' : 'Open'} ${node.name} in ${parentPath}`}
           onClick={() => {
             if (!isDirectoryNode(node)) {
-              setSelectedItems([node.id])
-              onOpenFile(node, 'preview')
+              handleSelectItems([node.id], '')
               return
             }
             setSearchQuery('')
@@ -1340,6 +1317,9 @@ export function ExplorerPanel({
             setFocusedItem(node.id)
             setPendingRevealItemId(node.id)
             setPendingSearchFocusItemId(node.id)
+          }}
+          onDoubleClick={() => {
+            if (!isDirectoryNode(node)) handleItemDoubleClick(node.id)
           }}
         >
           <span className={`tree-file-icon tree-file-icon-${isDirectoryNode(node) ? 'folder' : getFileExtension(node.name)}`} aria-hidden="true" />
@@ -1481,32 +1461,6 @@ export function ExplorerPanel({
                   >
                     <PlusIcon />
                   </button>
-                  <div className="explorer-section__actions">
-                    {!isFilesSection && showCreateActions ? (
-                      <>
-                        <button
-                          type="button"
-                          className="action-button action-button--icon action-button--chrome"
-                          onClick={() => startCreateFlow('file')}
-                          aria-label="New file"
-                          data-tooltip="New file"
-                          disabled
-                        >
-                          <NewFileIcon />
-                        </button>
-                        <button
-                          type="button"
-                          className="action-button action-button--icon action-button--chrome"
-                          onClick={() => startCreateFlow('directory')}
-                          aria-label="New folder"
-                          data-tooltip="New folder"
-                          disabled
-                        >
-                          <NewFolderIcon />
-                        </button>
-                      </>
-                    ) : null}
-                  </div>
                 </div>
               </div>
             )
@@ -1590,38 +1544,6 @@ export function ExplorerPanel({
           >
             <PlusIcon />
           </button>
-          <div className="explorer-section__actions">
-            {!isFilesSection && showCreateActions ? (
-              <>
-                <button
-                  type="button"
-                  className="action-button action-button--icon action-button--chrome"
-                  onClick={(event) => {
-                    event.stopPropagation()
-                    startCreateFlow('file', headerCreateTargetParentId ?? undefined)
-                  }}
-                  aria-label="New file"
-                  data-tooltip="New file"
-                  disabled={!canCreateInHeaderContext || status === 'loading'}
-                >
-                  <NewFileIcon />
-                </button>
-                <button
-                  type="button"
-                  className="action-button action-button--icon action-button--chrome"
-                  onClick={(event) => {
-                    event.stopPropagation()
-                    startCreateFlow('directory', headerCreateTargetParentId ?? undefined)
-                  }}
-                  aria-label="New folder"
-                  data-tooltip="New folder"
-                  disabled={!canCreateInHeaderContext || status === 'loading'}
-                >
-                  <NewFolderIcon />
-                </button>
-              </>
-            ) : null}
-          </div>
         </div>
         <div
           ref={!isFilesSection ? directorySectionContentRef : undefined}
@@ -1774,6 +1696,12 @@ export function ExplorerPanel({
                 })
                 const isFileEntry = fileEntryIdSet.has(itemId)
                 const isFavorite = favoriteDocumentIdSet.has(item.data.documentId ?? itemId)
+                const isCreateEligible = Boolean(tree && item.isFolder && !isPlaceholder && !context.isRenaming && isExplorerCreateEligible({
+                  tree,
+                  targetParentId: itemId,
+                  directoryEntryIds: new Set(createDirectoryIds),
+                  canCreate: workspaceCapabilities.canCreate,
+                }))
                 const checkboxVisible = itemState.showCheckbox && (
                   hoveredItemId === itemId
                   || itemState.isChecked
@@ -1781,6 +1709,7 @@ export function ExplorerPanel({
                 )
                 const favoriteVisible = isFavoriteEligible && (hoveredItemId === itemId || isFavorite)
                 const closeVisible = isFileEntry && hoveredItemId === itemId
+                const createVisible = isCreateEligible && hoveredItemId === itemId
                 const fileControlsVisible = checkboxVisible || favoriteVisible || closeVisible
                 const tooltipPath = getExplorerItemTooltipPath(itemId, tree)
                 const buttonProps = context.interactiveElementProps as ButtonHTMLAttributes<HTMLButtonElement>
@@ -1819,7 +1748,7 @@ export function ExplorerPanel({
                     <div
                       {...context.itemContainerWithoutChildrenProps}
                       style={{ '--depthOffset': `${(depth + 1) * 10}px` } as CSSProperties}
-                      className={`rct-tree-item-title-container${item.isFolder ? ' rct-tree-item-title-container-isFolder' : ''}${context.isSelected ? ' rct-tree-item-title-container-selected' : ''}${isActiveFile ? ' rct-tree-item-title-container-active' : ''}${context.isExpanded ? ' rct-tree-item-title-container-expanded' : ''}${context.isFocused ? ' rct-tree-item-title-container-focused' : ''}${context.isDraggingOver ? ' rct-tree-item-title-container-dragging-over' : ''}${context.isSearchMatching ? ' rct-tree-item-title-container-search-match' : ''}`}
+                      className={`rct-tree-item-title-container${isPlaceholder ? ' explorer-tree-item-title-container--creating' : ''}${item.isFolder ? ' rct-tree-item-title-container-isFolder' : ''}${context.isSelected ? ' rct-tree-item-title-container-selected' : ''}${isActiveFile ? ' rct-tree-item-title-container-active' : ''}${context.isExpanded ? ' rct-tree-item-title-container-expanded' : ''}${context.isFocused ? ' rct-tree-item-title-container-focused' : ''}${context.isDraggingOver ? ' rct-tree-item-title-container-dragging-over' : ''}${context.isSearchMatching ? ' rct-tree-item-title-container-search-match' : ''}`}
                       onMouseEnter={(event) => {
                         context.itemContainerWithoutChildrenProps.onMouseEnter?.(event)
                         setHoveredItemId(itemId)
@@ -1841,7 +1770,7 @@ export function ExplorerPanel({
                     >
                       {arrow}
                       <div
-                        className={`explorer-tree-item-content${itemState.showCheckbox || isFavoriteEligible || isFileEntry ? ` explorer-tree-item-content--file-controls-${fileControlsVisible ? 'visible' : 'hidden'} explorer-tree-item-content--checkbox-${checkboxVisible ? 'visible' : 'hidden'} explorer-tree-item-content--favorite-${favoriteVisible ? 'visible' : 'hidden'} explorer-tree-item-content--close-${closeVisible ? 'visible' : 'hidden'}` : ''}`}
+                        className={`explorer-tree-item-content${itemState.showCheckbox || isFavoriteEligible || isFileEntry ? ` explorer-tree-item-content--file-controls-${fileControlsVisible ? 'visible' : 'hidden'} explorer-tree-item-content--checkbox-${checkboxVisible ? 'visible' : 'hidden'} explorer-tree-item-content--favorite-${favoriteVisible ? 'visible' : 'hidden'} explorer-tree-item-content--close-${closeVisible ? 'visible' : 'hidden'}` : ''}${isCreateEligible ? ` explorer-tree-item-content--create-${createVisible ? 'visible' : 'hidden'}` : ''}`}
                         data-explorer-item-id={itemId}
                         data-tooltip={!isPlaceholder ? tooltipPath : undefined}
                         onContextMenu={!isPlaceholder
@@ -1928,6 +1857,7 @@ export function ExplorerPanel({
                             type="button"
                             className="explorer-file-entry-close"
                             aria-label={`Close ${item.data.name}`}
+                            data-tooltip="Close File"
                             onClick={(event) => {
                               event.preventDefault()
                               event.stopPropagation()
@@ -1936,6 +1866,36 @@ export function ExplorerPanel({
                           >
                             ×
                           </button>
+                        ) : null}
+                        {isCreateEligible ? (
+                          <>
+                            <button
+                              type="button"
+                              className="action-button action-button--ghost explorer-folder-create"
+                              aria-label={`New file in ${item.data.name}`}
+                              data-tooltip="New file"
+                              disabled={status === 'loading'}
+                              onClick={(event) => {
+                                event.stopPropagation()
+                                startCreateFlow('file', itemId)
+                              }}
+                            >
+                              <NewFileIcon />
+                            </button>
+                            <button
+                              type="button"
+                              className="action-button action-button--ghost explorer-folder-create"
+                              aria-label={`New folder in ${item.data.name}`}
+                              data-tooltip="New folder"
+                              disabled={status === 'loading'}
+                              onClick={(event) => {
+                                event.stopPropagation()
+                                startCreateFlow('directory', itemId)
+                              }}
+                            >
+                              <NewFolderIcon />
+                            </button>
+                          </>
                         ) : null}
                           </div>
                         </div>
@@ -1950,7 +1910,7 @@ export function ExplorerPanel({
                 const isPlaceholder = isPlaceholderItemId(itemId)
                 const fileExt = item.isFolder
                   ? context.isExpanded ? 'folder-open' : 'folder'
-                  : getFileExtension(item.data.name)
+                  : isPlaceholder ? 'md' : getFileExtension(item.data.name)
                 const placeholderLabel = title || (isPlaceholder ? (item.isFolder ? 'New folder' : 'New file') : '')
                 return (
                   <span
@@ -1977,9 +1937,7 @@ export function ExplorerPanel({
                   : inputProps.value
                 const renameItemFileExt = renameItemIsFolder
                   ? 'folder'
-                  : item.data?.name
-                    ? getFileExtension(item.data.name)
-                    : 'generic'
+                  : renameItemIsPlaceholder ? 'md' : getFileExtension(item.data.name)
                 const renameLabel = item.data?.name || (
                   renameItemIsPlaceholder
                     ? (renameItemIsFolder ? 'New folder' : 'New file')

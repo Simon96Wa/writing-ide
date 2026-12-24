@@ -116,9 +116,10 @@ const renderChatPanel = ({
   supportsMessageDeletion = false,
   pendingAttachments = [],
   onRemovePendingAttachment = vi.fn(),
+  onAddChatSelection,
   getAttachmentTooltipPath,
   onOpenAttachmentDocument = vi.fn(),
-  onOpenPdfHighlight = vi.fn(),
+  onOpenSource = vi.fn(),
   isAttachmentSnapshotPending = false,
   attachmentBlockMessage = null,
   immediateSelections = [],
@@ -146,9 +147,10 @@ const renderChatPanel = ({
   supportsMessageDeletion?: boolean
   pendingAttachments?: PendingWritingiAttachment[]
   onRemovePendingAttachment?: (attachmentId: string) => void
+  onAddChatSelection?: (text: string, passage?: import('../utils/passage-navigation').ChatPassage) => void
   getAttachmentTooltipPath?: (documentId: string) => string
   onOpenAttachmentDocument?: (documentId: string, openMode?: 'preview' | 'locked') => void
-  onOpenPdfHighlight?: (documentId: string, highlightId: string, pageNumber: number) => void
+  onOpenSource?: (source: WritingiAttachmentSnapshot['source']) => void
   isAttachmentSnapshotPending?: boolean
   attachmentBlockMessage?: string | null
   immediateSelections?: ImmediateSelection[]
@@ -202,9 +204,10 @@ const renderChatPanel = ({
           hasActiveEditableDocument={hasActiveEditableDocument}
           pendingAttachments={pendingAttachments}
           onRemovePendingAttachment={onRemovePendingAttachment}
+          onAddChatSelection={onAddChatSelection}
           getAttachmentTooltipPath={getAttachmentTooltipPath}
           onOpenAttachmentDocument={onOpenAttachmentDocument}
-          onOpenPdfHighlight={onOpenPdfHighlight}
+          onOpenSource={onOpenSource}
           isAttachmentSnapshotPending={isAttachmentSnapshotPending}
           attachmentBlockMessage={attachmentBlockMessage}
           immediateSelection={immediateSelection}
@@ -342,6 +345,26 @@ describe('ChatPanel', () => {
       configurable: true,
       value: vi.fn(),
     })
+  })
+
+  it('adds selected message text to chat without sending it', async () => {
+    const onAddChatSelection = vi.fn()
+    renderChatPanel({ messages: [buildAssistantMessage('assistant-1', 'A useful passage.')], onAddChatSelection })
+    const text = await screen.findByText('A useful passage.')
+    const range = document.createRange()
+    range.selectNodeContents(text)
+    range.getBoundingClientRect = () => new DOMRect(10, 10, 100, 20)
+    const selection = window.getSelection()!
+    selection.removeAllRanges()
+    selection.addRange(range)
+    fireEvent.mouseUp(text)
+    const button = await screen.findByRole('button', { name: 'Add to chat' })
+    fireEvent.mouseDown(button)
+    fireEvent.click(button)
+    expect(onAddChatSelection).toHaveBeenCalledWith('A useful passage.', expect.objectContaining({
+      messageId: 'assistant-1', start: 0, end: 17,
+    }))
+    expect(selection.isCollapsed).toBe(true)
   })
 
   it('keeps chat editing shortcuts from reaching the PDF.js window listener', async () => {
@@ -569,6 +592,35 @@ describe('ChatPanel', () => {
     expect(screen.queryByText(/suggestion/)).not.toBeInTheDocument()
   })
 
+  it('shows processing and streaming indicators at the appropriate stages of a response', async () => {
+    const user = userEvent.setup()
+    let startResponse!: () => void
+    let finishResponse!: () => void
+    const responseStarted = new Promise<void>((resolve) => { startResponse = resolve })
+    const responseFinished = new Promise<void>((resolve) => { finishResponse = resolve })
+    const adapter: ChatModelAdapter = {
+      async *run() {
+        await responseStarted
+        yield { content: [{ type: 'text', text: 'An answer.' }] }
+        await responseFinished
+      },
+    }
+    renderChatPanel({ adapter })
+
+    await user.type(screen.getByRole('textbox', { name: /chat input/i }), 'A question')
+    await user.click(screen.getByRole('button', { name: 'Send' }))
+    expect(await screen.findByText('Thinking…')).toBeInTheDocument()
+    expect(screen.queryByLabelText('Assistant response is streaming')).not.toBeInTheDocument()
+
+    startResponse()
+    expect(await screen.findByLabelText('Assistant response is streaming')).toBeInTheDocument()
+    expect(screen.queryByText('Thinking…')).not.toBeInTheDocument()
+
+    finishResponse()
+    await waitFor(() => expect(screen.queryByLabelText('Assistant response is streaming')).not.toBeInTheDocument())
+    expect(await screen.findByText('An answer.')).toBeInTheDocument()
+  })
+
   it('renders assistant Markdown through the standard streaming Markdown surface', async () => {
     renderChatPanel({
       messages: [
@@ -584,6 +636,17 @@ describe('ChatPanel', () => {
     expect(link).toHaveAttribute('target', '_blank')
     expect(screen.getByRole('table')).toHaveTextContent('Composer')
     expect(screen.getByText('const ready = true')).toBeInTheDocument()
+  })
+
+  it('renders LaTeX math in assistant replies', async () => {
+    renderChatPanel({
+      messages: [buildAssistantMessage('math-1', 'Familiarization $\\rightarrow$ Generating codes\n\n$$\nx^2\n$$')],
+    })
+
+    const message = await screen.findByTestId('chat-message-assistant')
+    await vi.waitFor(() => expect(message.querySelectorAll('.katex')).toHaveLength(2))
+    expect(message.querySelector('math')).toHaveTextContent('→')
+    expect(message.querySelector('.katex-display math')).toHaveTextContent('x2')
   })
 
   it('shows transcript actions below their bubble only while the message is hovered', async () => {
@@ -1117,7 +1180,7 @@ describe('ChatPanel', () => {
   })
 
   it('presents a pending PDF Highlight with its page and complete accessible snapshot', async () => {
-    const onOpenPdfHighlight = vi.fn()
+    const onOpenSource = vi.fn()
     const snapshot: WritingiAttachmentSnapshot = {
       version: 1,
       id: 'attachment-highlight',
@@ -1131,7 +1194,7 @@ describe('ChatPanel', () => {
       label: 'research.pdf',
       text: 'Complete Highlight text, including details beyond the compact preview.',
     }
-    renderChatPanel({ pendingAttachments: [{ status: 'ready', snapshot }], onOpenPdfHighlight })
+    renderChatPanel({ pendingAttachments: [{ status: 'ready', snapshot }], onOpenSource })
 
     const card = await screen.findByLabelText('Attached PDF Highlight research.pdf, page 7')
     expect(card).toHaveTextContent('research.pdf')
@@ -1140,7 +1203,7 @@ describe('ChatPanel', () => {
     expect(card).toHaveAttribute('data-tooltip', snapshot.text)
     expect(card).toHaveAttribute('tabindex', '0')
     await userEvent.setup().click(card)
-    expect(onOpenPdfHighlight).toHaveBeenCalledWith('project/research.pdf', 'highlight-7', 7)
+    expect(onOpenSource).toHaveBeenCalledWith(snapshot.source)
   })
 
   it('uses the compact path and Explorer open modes for a persisted document attachment', async () => {
@@ -1205,7 +1268,7 @@ describe('ChatPanel', () => {
   })
 
   it('renders a persisted PDF Highlight as a focusable read-only page preview while offline', async () => {
-    const onOpenPdfHighlight = vi.fn()
+    const onOpenSource = vi.fn()
     const text = 'Frozen Highlight evidence remains readable after its PDF closes.'
     const snapshot: WritingiAttachmentSnapshot = {
       version: 1,
@@ -1232,7 +1295,7 @@ describe('ChatPanel', () => {
     renderChatPanel({
       messages: [message],
       unavailableMessage: 'Assistant services are unavailable.',
-      onOpenPdfHighlight,
+      onOpenSource,
     })
 
     const card = await screen.findByLabelText('Attached PDF Highlight research.pdf, page 4')
@@ -1241,7 +1304,7 @@ describe('ChatPanel', () => {
     expect(card).toHaveAttribute('data-tooltip', text)
     expect(card).toHaveAttribute('tabindex', '0')
     await userEvent.setup().click(card)
-    expect(onOpenPdfHighlight).toHaveBeenCalledWith('project/research.pdf', 'highlight-4', 4)
+    expect(onOpenSource).toHaveBeenCalledWith(snapshot.source)
     expect(screen.queryByRole('button', { name: 'Remove research.pdf attachment' })).not.toBeInTheDocument()
   })
 

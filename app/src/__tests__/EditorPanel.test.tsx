@@ -17,6 +17,7 @@ import { AI_BUBBLE_MENU_COMMANDS } from '../assistant-ui/ai-bubble-menu-commands
 import type { BubbleRewriteSelection } from '../assistant-ui/locked-ranges'
 import type { AssistantModelOption } from '../assistant/model-catalog'
 import type { BubbleAction } from '../settings/prompt-config'
+import * as passageNavigation from '../utils/passage-navigation'
 
 type GeometryTarget = {
   getClientRects?: () => DOMRectList
@@ -68,7 +69,7 @@ type RenderEditorPanelOptions = {
   selectedModelId?: string
   onSelectModel?: (modelId: string) => void
   isDirty?: boolean
-  saveStatus?: 'saving' | 'saved' | 'error'
+  saveStatus?: 'saving' | 'saved' | 'error' | 'paused'
   panelSize?: number
   isReadOnly?: boolean
 }
@@ -184,6 +185,40 @@ const renderEditorPanel = (
     />,
   )
 }
+
+it('flashes a Markdown passage only once per source navigation request', async () => {
+  const flash = vi.spyOn(passageNavigation, 'flashPassage').mockImplementation(() => {})
+  const tabs = [createOpenTab('Hello world'), createSecondOpenTab('Another document')]
+  const source = {
+    kind: 'editor-selection' as const,
+    documentId: 'tab-1',
+    documentKind: 'text' as const,
+    passage: { from: 1, to: 6, fingerprint: passageNavigation.fingerprint('doc(paragraph("Hello world"))') },
+  }
+  const panel = (activeTabId: string, requestId: string) => <EditorPanel
+    openTabs={tabs}
+    activeTabId={activeTabId}
+    tabWarning={null}
+    pdfWarning={null}
+    panelSize={50}
+    onCloseTab={() => undefined}
+    onSelectTab={() => undefined}
+    onContentChange={() => undefined}
+    sourceNavigation={{ documentId: 'tab-1', requestId, source }}
+  />
+  try {
+    const { rerender } = render(panel('tab-1', 'first'))
+    await waitFor(() => expect(flash).toHaveBeenCalledTimes(1))
+    rerender(panel('tab-2', 'first'))
+    rerender(panel('tab-1', 'first'))
+    await act(async () => { await new Promise((resolve) => requestAnimationFrame(resolve)) })
+    expect(flash).toHaveBeenCalledTimes(1)
+    rerender(panel('tab-1', 'second'))
+    await waitFor(() => expect(flash).toHaveBeenCalledTimes(2))
+  } finally {
+    flash.mockRestore()
+  }
+})
 
 it('renders a Prompt Builder tab as a form without mounting a Document editor', async () => {
   const onContentChange = vi.fn()
@@ -821,6 +856,7 @@ describe('EditorPanel AI Bubble Menu', () => {
       documentId: 'tab-1',
       documentName: 'draft.md',
       text: 'this exact selection',
+      passage: expect.objectContaining({ from: expect.any(Number), to: expect.any(Number) }),
     })
     expect(onRunAiBubbleCommand).not.toHaveBeenCalled()
     expect(textbox.querySelector('.locked-range')).toBeNull()
@@ -944,14 +980,40 @@ describe('EditorPanel AI Bubble Menu', () => {
     await waitFor(() => {
       expect(textbox.querySelector('.locked-range')).toHaveTextContent('this sentence')
     })
-    expect(window.getSelection()?.toString()).toBe('this sentence')
-    expect(document.querySelector('.editor-ai-bubble-menu.is-reserved')).toBeInTheDocument()
+    expect(window.getSelection()?.toString()).toBe('')
 
     finishRequest?.()
     await waitFor(() => {
       expect(textbox.querySelector('.locked-range')).toBeNull()
       expect(document.querySelector('.editor-ai-bubble-menu.is-reserved')).toBeNull()
     })
+  })
+
+  it.each(['all', 'paragraph'])('allows writing a new paragraph after a locked %s selection', async (selection) => {
+    const user = userEvent.setup()
+    renderEditorPanel('First paragraph.\n\nSecond paragraph.', {
+      isAiFeaturesEnabled: true,
+      isAssistantAvailable: true,
+      onRunAiBubbleCommand: () => new Promise<void>(() => undefined),
+    })
+
+    const textbox = await screen.findByRole('textbox', { name: /editor for draft\.md/i })
+    if (selection === 'all') {
+      textbox.focus()
+      await user.keyboard('{Control>}a{/Control}')
+    } else {
+      selectEditorText(textbox, 'Second paragraph.')
+    }
+    await user.click(await screen.findByRole('button', { name: 'Correct' }))
+    await waitFor(() => expect(textbox.querySelector('.locked-range')).toBeInTheDocument())
+    await user.keyboard('{Enter}New paragraph')
+
+    expect(textbox.querySelectorAll('p')).toHaveLength(3)
+    expect(textbox.querySelectorAll('p')[2]).toHaveTextContent('New paragraph')
+    expect(textbox.querySelector('.locked-range')).not.toHaveTextContent('New paragraph')
+    selectEditorText(textbox, 'Second paragraph.')
+    await user.keyboard('Changed')
+    expect(textbox).toHaveTextContent('Second paragraph.')
   })
 
   it('cancels only the selected Bubble Rewrite Request with an accessible status control', async () => {
@@ -3008,6 +3070,16 @@ describe('EditorPanel toolbar', () => {
     expect(onSaveTab).toHaveBeenCalledWith('tab-1')
   })
 
+  it('explains paused auto-save and offers an explicit save', async () => {
+    const user = userEvent.setup()
+    const onSaveTab = vi.fn()
+    renderEditorPanel('Unsaved draft', { saveStatus: 'paused', onSaveTab })
+
+    expect(await screen.findByRole('status')).toHaveTextContent('Auto-save paused')
+    await user.click(screen.getByRole('button', { name: /save \(may overwrite external changes\)/i }))
+    expect(onSaveTab).toHaveBeenCalledWith('tab-1')
+  })
+
   it('opens a link popover and applies a link to the current selection', async () => {
     const user = userEvent.setup()
     renderEditorPanel('Hello world')
@@ -3492,6 +3564,36 @@ describe('EditorPanel tab state', () => {
     fireEvent.contextMenu(screen.getByRole('tab', { name: 'notes.md' }))
     await user.click(screen.getByRole('menuitem', { name: 'Close All' }))
     expect(onCloseAllTabs).toHaveBeenCalledWith('tab-2')
+  })
+
+  it.each(['text', 'pdf'] as const)('toggles Favorites for the selected %s tab and reflects the current Favorite status', async (kind) => {
+    const user = userEvent.setup()
+    const onToggleFavorite = vi.fn()
+    const tab = { ...createSecondOpenTab('Preview note'), kind, name: kind === 'pdf' ? 'notes.pdf' : 'notes.md' }
+    const renderPanel = (favorites: { id: string, documentId?: string, name: string, kind: 'file' }[]) => (
+      <EditorPanel
+        openTabs={[createOpenTab('Pinned draft'), tab]}
+        activeTabId="tab-1"
+        tabWarning={null}
+        pdfWarning={null}
+        panelSize={50}
+        onCloseTab={() => undefined}
+        onSelectTab={() => undefined}
+        onContentChange={() => undefined}
+        favorites={favorites}
+        onToggleFavorite={onToggleFavorite}
+      />
+    )
+    const { rerender } = render(renderPanel([]))
+
+    fireEvent.contextMenu(screen.getByRole('tab', { name: tab.name }))
+    await user.click(screen.getByRole('menuitem', { name: 'Add to Favorites' }))
+    expect(onToggleFavorite).toHaveBeenCalledWith({ id: tab.id, name: tab.name, kind: 'file' })
+
+    rerender(renderPanel([{ id: 'other-reference', documentId: tab.id, name: tab.name, kind: 'file' }]))
+    fireEvent.contextMenu(screen.getByRole('tab', { name: tab.name }))
+    await user.click(screen.getByRole('menuitem', { name: 'Remove from Favorites' }))
+    expect(onToggleFavorite).toHaveBeenCalledTimes(2)
   })
 
   it('renders a multi-tab unsaved close confirmation with close-others copy', () => {

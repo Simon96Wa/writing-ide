@@ -1,6 +1,3 @@
-# Private runtime and project data
-.ai-writing-ide-feedback.json
-
 # Local configuration and credentials
 .env
 .env.*

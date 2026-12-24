@@ -72,12 +72,12 @@ Turn on **Auto send** at the bottom of Chat when you want **Add to chat** select
 
 ## Local data and privacy
 
-Workspace permissions, application settings, Prompt Builder configuration, and Chat history are stored locally in your browser. When you send an AI request, the prompt and attached source snapshots are processed by the chat server and transmitted to the configured model provider. Feedback submitted through the application is stored by the feedback server and may be accessible to its operator. Review the server and provider policies before sending sensitive content. The interface also loads fonts from Google Fonts when online; the font service receives a network request from your browser.
+Workspace permissions, application settings, Prompt Builder configuration, and Chat history are stored locally in your browser. When you send an AI request, the prompt and attached source snapshots are processed by the chat server and transmitted to the configured model provider. Review the server and provider policies before sending sensitive content. The interface also loads fonts from Google Fonts when online; the font service receives a network request from your browser.
 
 Do not include confidential material unless you are comfortable sending it to that provider. The attachment character budget in Prompt Builder limits how much source text can be included in each new request.
 
 ## Need help?
 
-Open **Onboarding & Help** from the question-mark icon to return to this example project. Use **Feedback** in the left menu for requests and bug reports.
+Open **Onboarding & Help** from the question-mark icon to return to this example project.
 
 See the repository documentation for more information.

@@ -9,7 +9,12 @@ export const WRITINGI_ATTACHMENT_DATA_NAME = 'writingi-attachment'
 export const WRITINGI_ATTACHMENT_DATA_PART_TYPE = `data-${WRITINGI_ATTACHMENT_DATA_NAME}` as const
 export const WRITINGI_ATTACHMENT_CONTENT_TYPE = 'application/vnd.writingi.snapshot+json'
 
+export type Passage = { start: number, end: number, fingerprint: number }
+export type ChatPassage = Passage & { messageId: string, part: number }
+export type PdfPassage = Passage & { pageNumber: number }
+
 export type WritingiAttachmentSource =
+  | { kind: 'chat-selection'; documentId?: never; documentKind?: never; passage?: ChatPassage }
   | {
       kind: 'active-document' | 'explorer-document'
       documentId: string
@@ -17,11 +22,13 @@ export type WritingiAttachmentSource =
     }
   | {
       kind: 'editor-selection'
+      passage?: { from: number, to: number, fingerprint: number }
       documentId: string
       documentKind: 'text'
     }
   | {
       kind: 'pdf-selection'
+      passages?: PdfPassage[]
       documentId: string
       documentKind: 'pdf'
     }
@@ -34,12 +41,14 @@ export type WritingiAttachmentSource =
     }
 
 export type EditorSelectionChatSource = {
+  passage?: Extract<WritingiAttachmentSource, { kind: 'editor-selection' }>['passage']
   documentId: string
   documentName: string
   text: string
 }
 
 export type PdfSelectionChatSource = {
+  passages?: PdfPassage[]
   documentId: string
   documentName: string
   text: string
@@ -95,7 +104,7 @@ type CaptureExplorerDocumentOptions = CaptureActiveDocumentOptions & {
 
 const getActiveDocumentSource = (
   tab: Pick<OpenTab, 'id' | 'kind'>,
-): WritingiAttachmentSource => ({
+): Extract<WritingiAttachmentSource, { kind: 'active-document' | 'explorer-document' }> => ({
   kind: 'active-document',
   documentId: tab.id,
   documentKind: tab.kind === 'pdf' ? 'pdf' : 'text',
@@ -135,6 +144,7 @@ export const createEditorSelectionAttachment = (
     id: attachmentId,
     source: {
       kind: 'editor-selection',
+      passage: selection.passage,
       documentId: selection.documentId,
       documentKind: 'text',
     },
@@ -153,6 +163,7 @@ export const createPdfSelectionAttachment = (
     id: attachmentId,
     source: {
       kind: 'pdf-selection',
+      passages: selection.passages,
       documentId: selection.documentId,
       documentKind: 'pdf',
     },
@@ -292,8 +303,24 @@ export const isWritingiAttachmentSnapshot = (
   const candidate = value as Partial<WritingiAttachmentSnapshot>
   const source = candidate.source as Partial<WritingiAttachmentSource> | undefined
 
+  const validRange = (range: Partial<PdfPassage> | undefined) => Number.isSafeInteger(range?.start)
+    && Number.isSafeInteger(range?.end) && Number.isInteger(range?.fingerprint)
+    && range!.start! >= 0 && range!.end! > range!.start!
+  if (source?.kind === 'chat-selection' && source.passage !== undefined
+    && (!validRange(source.passage) || typeof source.passage.messageId !== 'string'
+      || !Number.isSafeInteger(source.passage.part) || source.passage.part < 0)) return false
+  if (source?.kind === 'editor-selection' && source.passage !== undefined
+    && (!source.passage || !Number.isInteger(source.passage.fingerprint)
+      || !Number.isSafeInteger(source.passage.from) || !Number.isSafeInteger(source.passage.to)
+      || source.passage.from < 0 || source.passage.to <= source.passage.from)) return false
+  if (source?.kind === 'pdf-selection' && source.passages !== undefined
+    && (!Array.isArray(source.passages) || !source.passages.every((entry) =>
+      validRange(entry) && Number.isSafeInteger(entry.pageNumber) && entry.pageNumber > 0))) return false
+
   const hasDocumentId = typeof source?.documentId === 'string'
-  const hasValidSource = source?.kind === 'pdf-highlight'
+  const hasValidSource = source?.kind === 'chat-selection'
+    ? true
+    : source?.kind === 'pdf-highlight'
     ? hasDocumentId
       && source.documentKind === 'pdf'
       && typeof source.highlightId === 'string'

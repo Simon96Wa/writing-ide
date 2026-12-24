@@ -4,7 +4,7 @@ import {
   DIRECTORY_COLLECTION_ID,
   FILE_COLLECTION_ID,
 } from './explorer-working-set'
-import { isEditableFile } from './constants'
+import { isSupportedFile } from './constants'
 
 const WINDOWS_INVALID_NAME_CHARACTERS = /[<>:"\\|?*]/g
 
@@ -34,6 +34,7 @@ export type ExplorerPlaceholder = {
   id: string
   kind: 'file' | 'directory'
   parentId: string
+  name?: string
 }
 
 export const buildExplorerTreeData = (node: TreeNode): ExplorerTreeData => {
@@ -82,14 +83,14 @@ export const createExplorerTreeDataWithPlaceholder = (
       ...treeData.items,
       [placeholder.parentId]: {
         ...parent,
-        children: [...(parent.children ?? []), placeholder.id],
+        children: [placeholder.id, ...(parent.children ?? [])],
       },
       [placeholder.id]: {
         id: placeholder.id,
-        data: { id: placeholder.id, name: '', kind: placeholder.kind },
+        data: { id: placeholder.id, name: placeholder.name ?? '', kind: placeholder.kind },
         children: placeholder.kind === 'directory' ? [] : undefined,
         isFolder: placeholder.kind === 'directory',
-        canRename,
+        canRename: canRename && placeholder.name === undefined,
         canMove: false,
       },
     },
@@ -106,14 +107,14 @@ type ExplorerFavoriteEligibility = {
   canFavorite: boolean
 }
 
-/** Favorites are writable-document shortcuts, never tree containers or temporary rows. */
+/** Favorites are supported-document shortcuts, never tree containers or temporary rows. */
 export const isExplorerFavoriteEligible = ({
   name,
   isFolder,
   isPlaceholder = false,
   canFavorite,
 }: ExplorerFavoriteEligibility): boolean =>
-  canFavorite && !isFolder && !isPlaceholder && isEditableFile(name)
+  canFavorite && !isFolder && !isPlaceholder && isSupportedFile(name)
 
 export const findExplorerNodeById = (node: TreeNode, id: string): TreeNode | null => {
   if (node.id === id) {

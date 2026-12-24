@@ -146,8 +146,12 @@
 .panel--editor .panel-body,
 .panel--editor .panel-body--editor {
   position: relative;
-  padding: 12px var(--editor-inline-padding) 0;
+  padding: 12px var(--editor-inline-padding);
   overflow: hidden;
+}
+
+.panel--editor .panel-body--editor:has(.editor-surface.is-active) {
+  padding-right: 4px;
 }
 
 .editor-toolbar-shell {
@@ -208,7 +212,7 @@
   flex: 1;
   min-height: 0;
   flex-direction: column;
-  background: #ede9e1;
+  background: #fff;
 }
 
 .panel--editor .panel-body--pdf {
@@ -800,9 +804,19 @@
   /* Keep PDF.js' large editor-layer z-index values inside the reader. App-owned
      navigation overlays are siblings above this stacking context. */
   z-index: 0;
-  inset: 0;
+  inset: 0 4px 0 0;
   overflow: auto;
-  background: #ede9e1;
+  overscroll-behavior-y: none;
+  background: #fff;
+}
+
+.editor-surface::-webkit-scrollbar,
+.pdf-viewer-pages::-webkit-scrollbar {
+  width: 8px;
+}
+
+.pdf-viewer-pages::-webkit-scrollbar-track:vertical {
+  margin: 12px 0;
 }
 
 .pdf-viewer-pages .pdfViewer {
@@ -1500,7 +1514,9 @@
   min-width: 0;
   min-height: 0;
   height: 100%;
+  padding-right: calc(var(--editor-inline-padding) - 4px);
   overflow: auto;
+  overscroll-behavior-y: none;
   position: relative;
 }
 
@@ -1627,6 +1643,10 @@
   .editor-chapter-navigation-list {
     scroll-behavior: auto;
   }
+}
+
+::highlight(source-passage) {
+  background-color: rgb(255 148 45 / 55%);
 }
 
 .editor-content-shell {

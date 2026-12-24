@@ -32,18 +32,12 @@ import {
 } from './provider.ts'
 import { isKnownGeminiModelForApiKey, listGeminiModelCatalog } from './model-catalog.ts'
 import {
-  loadStoredProjectFeedback,
-  saveStoredProjectFeedback,
-} from './project-feedback-store.ts'
-import {
   REWRITE_SUGGESTIONS_DATA_PART_TYPE,
   REWRITE_SUGGESTIONS_SCHEMA,
   type RewriteSuggestionsData,
 } from '../src/suggestions/structured.ts'
 import { resolveSuggestionBatch } from '../src/suggestions/matcher.ts'
 import type { SuggestionDraft } from '../src/suggestions/types.ts'
-import { parseProjectFeedbackFile } from '../src/feedback/project-feedback.ts'
-import type { FeedbackEntry } from '../src/feedback/types.ts'
 import {
   getRewriteTargetAttachment,
   isWritingiAttachmentSnapshot,
@@ -92,7 +86,7 @@ const jsonResponse = (body: unknown, init?: ResponseInit): Response =>
 const withCors = (response: Response): Response => {
   const headers = new Headers(response.headers)
   headers.set('access-control-allow-origin', '*')
-  headers.set('access-control-allow-methods', 'GET,POST,PUT,OPTIONS')
+  headers.set('access-control-allow-methods', 'GET,POST,OPTIONS')
   headers.set('access-control-allow-headers', 'content-type')
 
   return new Response(response.body, {
@@ -105,20 +99,6 @@ const withCors = (response: Response): Response => {
 const parseChatRequest = async (request: Request): Promise<ChatRequest> => {
   try {
     return await request.json() as ChatRequest
-  } catch {
-    throw new Response('Invalid JSON request body.', { status: 400 })
-  }
-}
-
-type ProjectFeedbackSaveRequest = {
-  entries?: FeedbackEntry[]
-}
-
-const parseProjectFeedbackSaveRequest = async (
-  request: Request,
-): Promise<ProjectFeedbackSaveRequest> => {
-  try {
-    return await request.json() as ProjectFeedbackSaveRequest
   } catch {
     throw new Response('Invalid JSON request body.', { status: 400 })
   }
@@ -641,24 +621,6 @@ export const handleAssistantModelsRequest = async (request: Request): Promise<Re
   }
 }
 
-export const handleProjectFeedbackRequest = async (request: Request): Promise<Response> => {
-  if (request.method === 'GET') {
-    return jsonResponse(await loadStoredProjectFeedback())
-  }
-
-  if (request.method === 'PUT') {
-    const body = await parseProjectFeedbackSaveRequest(request)
-    const normalized = parseProjectFeedbackFile({
-      version: 1,
-      entries: body.entries ?? [],
-    })
-
-    return jsonResponse(await saveStoredProjectFeedback(normalized.entries))
-  }
-
-  return jsonResponse({ detail: 'Method not allowed.' }, { status: 405 })
-}
-
 const readNodeRequestBody = async (request: IncomingMessage): Promise<Buffer> => {
   const chunks: Buffer[] = []
 
@@ -770,12 +732,6 @@ export const createChatServer = () =>
 
       if (webRequest.method === 'POST' && url.pathname === '/api/assistant/models') {
         const response = await handleAssistantModelsRequest(webRequest)
-        await writeWebResponse(withCors(response), nodeResponse)
-        return
-      }
-
-      if ((webRequest.method === 'GET' || webRequest.method === 'PUT') && url.pathname === '/api/project-feedback') {
-        const response = await handleProjectFeedbackRequest(webRequest)
         await writeWebResponse(withCors(response), nodeResponse)
         return
       }

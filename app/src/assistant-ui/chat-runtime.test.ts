@@ -224,9 +224,9 @@ describe('chat runtime request preparation', () => {
       ...target,
       id: 'attachment-context',
       source: {
-        ...target.source,
         kind: 'explorer-document',
         documentId: 'project/notes.md',
+        documentKind: 'text',
       },
       label: 'notes.md',
       text: 'Frozen context',

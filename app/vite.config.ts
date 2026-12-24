@@ -70,7 +70,6 @@ export default defineConfig({
             'src/components/floatingPopoverPosition.test.ts',
             'src/connectivity/**/*.test.ts',
             'src/deeplinks.test.ts',
-            'src/feedback/**/*.test.ts',
             'src/onboarding/**/*.test.ts',
             'src/utils/**/*.test.ts',
           ],
@@ -88,7 +87,6 @@ export default defineConfig({
           include: [
             'src/pwa/file-launch.test.ts',
             'src/components/ContextMenu.test.tsx',
-            'src/components/ProjectFeedbackDialog.test.tsx',
             'src/__tests__/suggestions.test.ts',
             'src/assistant/model-catalog.test.ts',
             'src/pwa/offline-app.test.ts',

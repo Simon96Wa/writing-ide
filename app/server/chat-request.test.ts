@@ -47,6 +47,18 @@ const buildAttachmentSnapshot = (
 })
 
 describe('chat request mapping', () => {
+  it('includes a chat selection as context for the user prompt', () => {
+    const snapshot: WritingiAttachmentSnapshot = {
+      version: 1, id: 'selection-1', source: { kind: 'chat-selection' },
+      label: 'Selection from chat', text: 'Quoted passage',
+    }
+    expect(buildModelMessages({ messages: [{
+      id: 'user-1', role: 'user', parts: [
+        { type: WRITINGI_ATTACHMENT_DATA_PART_TYPE, data: snapshot },
+        { type: 'text', text: 'Explain this' },
+      ],
+    }] })).toEqual([{ role: 'user', content: '## Attached source: Selection from chat\nQuoted passage\n\n## Prompt\nExplain this' }])
+  })
   it('plans normal chat as the default server contract', () => {
     expect(planChatRequest({ messages: [] })).toEqual({
       responseMode: 'chat',

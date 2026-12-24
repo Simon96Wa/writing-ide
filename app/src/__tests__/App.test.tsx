@@ -9,7 +9,6 @@ import type { WorkspaceFileAccess, WorkspaceSnapshot } from '../utils/file-acces
 import type { OfflineAppOrchestrator, OfflineAppState } from '../pwa/offline-app'
 import type { PwaFileLaunchQueue } from '../pwa/file-launch'
 import type { ConnectivityCapabilities, ConnectivityState } from '../connectivity/capabilities'
-import type { ProjectFeedbackStore } from '../feedback/project-feedback-store'
 import { assistantSettingsStore } from '../settings/store'
 import { suggestionStore } from '../suggestions/store'
 import { PromptBuilder } from '../components/PromptBuilder'
@@ -135,17 +134,6 @@ vi.mock('../components/AssistantSettingsDialog', () => ({
   AssistantSettingsDialog: () => null,
 }))
 
-vi.mock('../components/ProjectFeedbackDialog', () => ({
-  ProjectFeedbackDialog: (props: any) => (
-    props.isOpen ? (
-      <section role="dialog" aria-label="Project Feedback">
-        <output aria-label="Feedback availability">{props.unavailableMessage ?? 'available'}</output>
-        <button type="button" onClick={props.onClose}>Close feedback</button>
-      </section>
-    ) : null
-  ),
-}))
-
 vi.mock('../components/GlobalTooltipLayer', () => ({ GlobalTooltipLayer: () => null }))
 
 vi.mock('../assistant-ui/chat-runtime', async (importOriginal) => ({
@@ -230,15 +218,6 @@ const createConnectivityCapabilities = (state: ConnectivityState): ConnectivityC
   dismissReconnectedNotice: () => undefined,
 })
 
-const createProjectFeedbackStore = () => {
-  const load = vi.fn(async () => ({ version: 1 as const, entries: [] }))
-  const projectFeedbackStore: ProjectFeedbackStore = {
-    load,
-    save: vi.fn(async (entries) => ({ version: 1 as const, entries })),
-  }
-  return { projectFeedbackStore, load }
-}
-
 const setViewportWidth = (width: number) => {
   Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: width })
 }
@@ -267,6 +246,21 @@ describe('App composition seam', () => {
     vi.unstubAllGlobals()
     assistantSettingsStore.reset()
     suggestionStore.reset()
+  })
+
+  it('only enables saved editor AI features while the API key is unlocked', async () => {
+    localStorage.setItem('editor-ai-features-enabled', 'true')
+    assistantSettingsStore.reset()
+    await assistantSettingsStore.hydrateFromStorage()
+    const { workspaceFileAccess } = createWorkspaceAccess()
+    render(<App workspaceFileAccess={workspaceFileAccess} />)
+
+    await waitFor(() => expect(editorPanelMock.mock.lastCall?.[0].isAiFeaturesEnabled).toBe(false))
+    await act(async () => { await assistantSettingsStore.unlock('test unlock password') })
+    await waitFor(() => expect(editorPanelMock.mock.lastCall?.[0].isAiFeaturesEnabled).toBe(true))
+    await act(async () => { await assistantSettingsStore.removeApiKey() })
+    await waitFor(() => expect(editorPanelMock.mock.lastCall?.[0].isAiFeaturesEnabled).toBe(false))
+    expect(localStorage.getItem('editor-ai-features-enabled')).toBe('true')
   })
 
   it('opens a virtual Prompt Builder tab and uses its saved prompt for later Chat requests', async () => {
@@ -826,6 +820,23 @@ describe('App composition seam', () => {
     })
   })
 
+  it('adds a chat selection to the composer and allows removing it', async () => {
+    const { workspaceFileAccess } = createWorkspaceAccess()
+    render(<App workspaceFileAccess={workspaceFileAccess} />)
+    await waitFor(() => expect(chatPanelMock.mock.lastCall?.[0].onAddChatSelection).toBeTypeOf('function'))
+    const focusToken = chatPanelMock.mock.lastCall?.[0].composerFocusToken
+    act(() => chatPanelMock.mock.lastCall?.[0].onAddChatSelection('Exact chat passage'))
+    const props = chatPanelMock.mock.lastCall?.[0]
+    expect(props.pendingAttachments).toEqual([expect.objectContaining({
+      status: 'ready', snapshot: expect.objectContaining({
+        source: { kind: 'chat-selection' }, label: 'Selection from chat', text: 'Exact chat passage',
+      }),
+    })])
+    expect(props.composerFocusToken).toBe(focusToken + 1)
+    act(() => props.onRemovePendingAttachment(props.pendingAttachments[0].snapshot.id))
+    expect(chatPanelMock.mock.lastCall?.[0].pendingAttachments).toEqual([])
+  })
+
   it('adds a frozen editor selection, opens Chat, focuses the Composer, and removes only that attachment', async () => {
     const { workspaceFileAccess } = createWorkspaceAccess()
     localStorage.setItem(OPEN_TABS_KEY, JSON.stringify([
@@ -1072,13 +1083,13 @@ describe('App composition seam', () => {
     expect(editorPanelMock.mock.lastCall?.[0].openTabs[0]).toMatchObject({ isDirty: false })
     expect(workspaceFileAccess.writeBinaryFile).not.toHaveBeenCalled()
 
-    act(() => chatPanelMock.mock.lastCall?.[0].onOpenPdfHighlight('project/research.pdf', 'highlight-3', 3))
-    await waitFor(() => expect(editorPanelMock.mock.lastCall?.[0].pdfHighlightNavigation).toMatchObject({
-      documentId: 'project/research.pdf', highlightId: 'highlight-3', pageNumber: 3,
+    await act(() => chatPanelMock.mock.lastCall?.[0].onOpenSource({ kind: 'pdf-highlight', documentId: 'project/research.pdf', documentKind: 'pdf', highlightId: 'highlight-3', pageNumber: 3 }))
+    await waitFor(() => expect(editorPanelMock.mock.lastCall?.[0].sourceNavigation).toMatchObject({
+      documentId: 'project/research.pdf', source: { highlightId: 'highlight-3', pageNumber: 3 },
     }))
-    const firstRequestId = editorPanelMock.mock.lastCall?.[0].pdfHighlightNavigation.requestId
-    act(() => chatPanelMock.mock.lastCall?.[0].onOpenPdfHighlight('project/research.pdf', 'highlight-3', 3))
-    await waitFor(() => expect(editorPanelMock.mock.lastCall?.[0].pdfHighlightNavigation.requestId).not.toBe(firstRequestId))
+    const firstRequestId = editorPanelMock.mock.lastCall?.[0].sourceNavigation.requestId
+    await act(() => chatPanelMock.mock.lastCall?.[0].onOpenSource({ kind: 'pdf-highlight', documentId: 'project/research.pdf', documentKind: 'pdf', highlightId: 'highlight-3', pageNumber: 3 }))
+    await waitFor(() => expect(editorPanelMock.mock.lastCall?.[0].sourceNavigation.requestId).not.toBe(firstRequestId))
     expect(workspaceFileAccess.writeBinaryFile).not.toHaveBeenCalled()
 
     const attachment = chatPanelMock.mock.lastCall?.[0].pendingAttachments[0].snapshot
@@ -1121,20 +1132,20 @@ describe('App composition seam', () => {
 
     act(() => editorPanelMock.mock.lastCall?.[0].onHighlightContextSelectionChange('project/research.pdf', ['highlight-3']))
     await waitFor(() => expect(chatPanelMock.mock.lastCall?.[0].pendingAttachments).toHaveLength(1))
-    act(() => chatPanelMock.mock.lastCall?.[0].onOpenPdfHighlight('project/research.pdf', 'highlight-3', 3))
-    await waitFor(() => expect(editorPanelMock.mock.lastCall?.[0].pdfHighlightNavigation).toMatchObject({ highlightId: 'highlight-3' }))
+    await act(() => chatPanelMock.mock.lastCall?.[0].onOpenSource({ kind: 'pdf-highlight', documentId: 'project/research.pdf', documentKind: 'pdf', highlightId: 'highlight-3', pageNumber: 3 }))
+    await waitFor(() => expect(editorPanelMock.mock.lastCall?.[0].sourceNavigation).toMatchObject({ source: { highlightId: 'highlight-3' } }))
     act(() => editorPanelMock.mock.lastCall?.[0].onCloseTab('project/research.pdf'))
     await waitFor(() => expect(screen.getByLabelText('Editor active document')).toHaveTextContent('none'))
     expect(chatPanelMock.mock.lastCall?.[0].pendingAttachments).toHaveLength(1)
     expect(editorPanelMock.mock.lastCall?.[0].highlightContextSelections['project/research.pdf']).toEqual(['highlight-3'])
-    expect(editorPanelMock.mock.lastCall?.[0].pdfHighlightNavigation).toBeNull()
+    expect(editorPanelMock.mock.lastCall?.[0].sourceNavigation).toBeNull()
 
     await user.click(screen.getByRole('button', { name: 'Open restored document' }))
     await waitFor(() => expect(screen.getByLabelText('Editor active document')).toHaveTextContent('research.pdf'))
     expect(chatPanelMock.mock.lastCall?.[0].pendingAttachments).toHaveLength(1)
-    expect(editorPanelMock.mock.lastCall?.[0].pdfHighlightNavigation).toBeNull()
-    act(() => chatPanelMock.mock.lastCall?.[0].onOpenPdfHighlight('project/research.pdf', 'highlight-3', 3))
-    await waitFor(() => expect(editorPanelMock.mock.lastCall?.[0].pdfHighlightNavigation).toMatchObject({ highlightId: 'highlight-3' }))
+    expect(editorPanelMock.mock.lastCall?.[0].sourceNavigation).toBeNull()
+    await act(() => chatPanelMock.mock.lastCall?.[0].onOpenSource({ kind: 'pdf-highlight', documentId: 'project/research.pdf', documentKind: 'pdf', highlightId: 'highlight-3', pageNumber: 3 }))
+    await waitFor(() => expect(editorPanelMock.mock.lastCall?.[0].sourceNavigation).toMatchObject({ source: { highlightId: 'highlight-3' } }))
   })
 
   it('adds a frozen PDF text selection, opens Chat, and focuses the Composer without mutating the PDF', async () => {
@@ -1367,6 +1378,90 @@ describe('App composition seam', () => {
     expect(editorPanelMock.mock.lastCall?.[0].openTabs).toEqual([
       expect.objectContaining({ id: favorite.id, isPinned: true }),
     ])
+  })
+
+  it('refreshes an open text document from Explorer and Favorites, preserving it on read failure', async () => {
+    const file: FileNode = { id: 'project/draft.md', name: 'draft.md', kind: 'file' }
+    const { workspaceFileAccess, readFile } = createWorkspaceAccess()
+    workspaceFileAccess.restoreFavorites = vi.fn(async () => [file])
+    workspaceFileAccess.openFavorite = vi.fn(async () => ({ file, isExisting: true }))
+    workspaceFileAccess.pickFile = vi.fn(async () => ({ file, isExisting: true }))
+    render(<App workspaceFileAccess={workspaceFileAccess} />)
+    await waitFor(() => expect(screen.getByLabelText('Explorer restoration state')).toHaveTextContent('ready'))
+    await act(async () => { await explorerPanelMock.mock.lastCall?.[0].onOpenFile(file) })
+    readFile.mockResolvedValue('External update')
+    await act(async () => { await explorerPanelMock.mock.lastCall?.[0].onOpenFile(file, 'locked') })
+    expect(editorPanelMock.mock.lastCall?.[0].openTabs).toEqual([
+      expect.objectContaining({ id: file.id, content: 'External update', isPinned: true }),
+    ])
+    readFile.mockResolvedValue('Favorite update')
+    await act(async () => { await explorerPanelMock.mock.lastCall?.[0].onOpenFavorite(file, 'locked') })
+    expect(editorPanelMock.mock.lastCall?.[0].openTabs[0].content).toBe('Favorite update')
+    readFile.mockResolvedValue('Picker update')
+    act(() => explorerPanelMock.mock.lastCall?.[0].onPickFile())
+    await waitFor(() => expect(editorPanelMock.mock.lastCall?.[0].openTabs[0].content).toBe('Picker update'))
+    readFile.mockRejectedValue(new Error('permission lost'))
+    await act(async () => { await explorerPanelMock.mock.lastCall?.[0].onOpenFile(file) })
+    expect(editorPanelMock.mock.lastCall?.[0].openTabs[0].content).toBe('Picker update')
+    expect(editorPanelMock.mock.lastCall?.[0].tabWarning).toMatch(/could not reload/i)
+  })
+
+  it('preserves edits made during a reload and pauses automatic saving', async () => {
+    const file: FileNode = { id: 'project/draft.md', name: 'draft.md', kind: 'file' }
+    const { workspaceFileAccess, readFile } = createWorkspaceAccess()
+    const writeFile = vi.fn(async () => undefined)
+    workspaceFileAccess.writeFile = writeFile
+    render(<App workspaceFileAccess={workspaceFileAccess} />)
+    await waitFor(() => expect(screen.getByLabelText('Explorer restoration state')).toHaveTextContent('ready'))
+    await act(async () => { await explorerPanelMock.mock.lastCall?.[0].onOpenFile(file) })
+    let finishRead!: (content: string) => void
+    readFile.mockImplementationOnce(() => new Promise((resolve) => { finishRead = resolve }))
+    let reopening!: Promise<void>
+    await act(async () => {
+      reopening = explorerPanelMock.mock.lastCall?.[0].onOpenFile(file)
+      await Promise.resolve()
+    })
+    act(() => editorPanelMock.mock.lastCall?.[0].onContentChange(file.id, 'Local edit'))
+    await new Promise((resolve) => setTimeout(resolve, 1100))
+    expect(writeFile).not.toHaveBeenCalled()
+    await act(async () => { finishRead('External edit'); await reopening })
+    expect(editorPanelMock.mock.lastCall?.[0].openTabs[0]).toMatchObject({ content: 'Local edit', isDirty: true })
+    expect(editorPanelMock.mock.lastCall?.[0].tabWarning).toMatch(/automatic saving is paused/i)
+    expect(editorPanelMock.mock.lastCall?.[0].tabSaveStates[file.id]).toBe('paused')
+    act(() => editorPanelMock.mock.lastCall?.[0].onContentChange(file.id, 'More local edits'))
+    await new Promise((resolve) => setTimeout(resolve, 1100))
+    expect(writeFile).not.toHaveBeenCalled()
+    await act(async () => { await editorPanelMock.mock.lastCall?.[0].onSaveTab(file.id) })
+    expect(writeFile).toHaveBeenCalledWith(file.id, 'More local edits')
+    expect(editorPanelMock.mock.lastCall?.[0].tabSaveStates[file.id]).toBe('saved')
+    expect(editorPanelMock.mock.lastCall?.[0].tabWarning).toBeNull()
+  })
+
+  it('reloads changed PDFs but keeps the viewer file for identical bytes', async () => {
+    const node: FileNode = { id: 'project/research.pdf', name: 'research.pdf', kind: 'file' }
+    const makeFile = (content: string) => {
+      const file = new File([content], 'research.pdf', { type: 'application/pdf' })
+      Object.defineProperty(file, 'arrayBuffer', { configurable: true, value: async () => new TextEncoder().encode(content).buffer })
+      return file
+    }
+    const initial = makeFile('original')
+    const unchanged = makeFile('original')
+    const changed = makeFile('modified')
+    const { workspaceFileAccess } = createWorkspaceAccess()
+    workspaceFileAccess.readBinaryFile = vi.fn().mockResolvedValueOnce(initial).mockResolvedValueOnce(unchanged).mockResolvedValueOnce(changed)
+    render(<App workspaceFileAccess={workspaceFileAccess} />)
+    await waitFor(() => expect(screen.getByLabelText('Explorer restoration state')).toHaveTextContent('ready'))
+    await act(async () => { await explorerPanelMock.mock.lastCall?.[0].onOpenFile(node) })
+    await act(async () => { await explorerPanelMock.mock.lastCall?.[0].onOpenFile(node) })
+    expect(editorPanelMock.mock.lastCall?.[0].openTabs[0].pdfFile).toBe(initial)
+    Object.defineProperty(initial, 'arrayBuffer', { value: async () => { throw new Error('stale file snapshot') } })
+    await act(async () => { await explorerPanelMock.mock.lastCall?.[0].onOpenFile(node) })
+    expect(editorPanelMock.mock.lastCall?.[0].openTabs[0].pdfFile).toBe(changed)
+    act(() => editorPanelMock.mock.lastCall?.[0].onPdfMutation(node.id, async () => new Uint8Array([1])))
+    await act(async () => { await explorerPanelMock.mock.lastCall?.[0].onOpenFile(node) })
+    expect(editorPanelMock.mock.lastCall?.[0].openTabs[0]).toMatchObject({ pdfFile: changed, isDirty: true })
+    expect(workspaceFileAccess.readBinaryFile).toHaveBeenCalledTimes(3)
+    expect(editorPanelMock.mock.lastCall?.[0].tabWarning).toMatch(/unsaved changes/i)
   })
 
   it('keeps a locked former preview tab when another file opens in preview mode', async () => {
@@ -1632,7 +1727,6 @@ describe('App composition seam', () => {
 
     expect(screen.getByText('Offline · Local work remains available. AI is unavailable.')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Explorer' })).toBeEnabled()
-    expect(screen.getByRole('button', { name: 'Feedback' })).toBeDisabled()
     expect(screen.getByLabelText('Assistant availability')).toHaveTextContent('unavailable')
     expect(screen.getByLabelText('Chat availability')).toHaveTextContent('Local work remains available')
 
@@ -1643,34 +1737,6 @@ describe('App composition seam', () => {
     expect(explorerPanelMock.mock.lastCall?.[0].checkedFiles).toEqual(new Set(['project/draft.md']))
     expect(chatPanelMock.mock.lastCall?.[0].onBeforeSend('Review this')).toBe(false)
     expect(chatPanelMock.mock.lastCall?.[0].pendingAttachments).toHaveLength(1)
-  })
-
-  it('opens and closes Project Feedback through the application launch path without starting a request', async () => {
-    const { projectFeedbackStore, load } = createProjectFeedbackStore()
-    const connectivityCapabilities = createConnectivityCapabilities({
-      browserOnline: true,
-      serverReachable: true,
-      isOffline: false,
-      isAvailable: true,
-      unavailableMessage: null,
-      showReconnectedNotice: false,
-    })
-    const user = userEvent.setup()
-
-    render(
-      <App
-        projectFeedbackStore={projectFeedbackStore}
-        connectivityCapabilities={connectivityCapabilities}
-      />,
-    )
-
-    await user.click(screen.getByRole('button', { name: 'Feedback' }))
-
-    expect(await screen.findByRole('dialog', { name: 'Project Feedback' })).toBeInTheDocument()
-    expect(load).toHaveBeenCalledOnce()
-
-    await user.click(screen.getByRole('button', { name: 'Close feedback' }))
-    expect(screen.queryByRole('dialog', { name: 'Project Feedback' })).not.toBeInTheDocument()
   })
 
   it('shows the sample project files in the Explorer when no real entry can be restored', async () => {

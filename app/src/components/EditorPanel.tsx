@@ -12,6 +12,8 @@ import StarterKit from '@tiptap/starter-kit'
 import { TableOfContents, type TableOfContentData, type TableOfContentDataItem } from '@tiptap/extension-table-of-contents'
 import { Markdown } from '@tiptap/markdown'
 import type { OpenTab } from '../types/editor'
+import type { FileNode } from '../types/file-system'
+import { isExplorerFavoriteEligible } from '../utils/explorer-semantic-model'
 import { PromptBuilder } from './PromptBuilder'
 import type { PrioritizedPdfHighlight } from '../types/chat'
 import { PdfViewerTab } from './PdfViewerTab'
@@ -43,7 +45,8 @@ import {
   type LockedRange,
 } from '../assistant-ui/locked-ranges'
 import { passiveSelectionExtension, refreshPassiveSelectionDecorations } from '../utils/passive-selection'
-import type { EditorSelectionChatSource, PdfSelectionChatSource } from '../utils/chat-attachments'
+import { fingerprint, flashPassage } from '../utils/passage-navigation'
+import type { EditorSelectionChatSource, PdfSelectionChatSource, WritingiAttachmentSnapshot } from '../utils/chat-attachments'
 import type { BubbleAction } from '../settings/prompt-config'
 import {
   ContextMenu,
@@ -66,6 +69,7 @@ type TabEditorProps = {
   bubbleCommands?: readonly AiBubbleMenuCommand[]
   chatBubbleActions?: readonly BubbleAction[]
   onSendBubbleActionToChat?: (actionId: string, selection: EditorSelectionChatSource) => void
+  selectionNavigation?: { requestId: string, passage: NonNullable<EditorSelectionChatSource['passage']> }
   onAddSelectionToChat?: (selection: EditorSelectionChatSource) => void
   sendSelectionsImmediately?: boolean
   onSelectModel: (modelId: string) => void
@@ -693,7 +697,7 @@ type EditorToolbarProps = {
   suggestionActionCount: number
   onAcceptAll: () => void
   onRejectAll: () => void
-  saveStatus?: 'saving' | 'saved' | 'error'
+  saveStatus?: 'saving' | 'saved' | 'error' | 'paused'
   onRetrySave: (tabId: string) => void | Promise<unknown>
   onToggleAiFeatures: () => void
 }
@@ -1166,11 +1170,11 @@ const EditorToolbar = ({
               <div className="editor-toolbar-separator" aria-hidden="true" />
               <div className="editor-toolbar-group editor-save-status" aria-label="Save status">
                 <span role="status" aria-live="polite">
-                  {saveStatus === 'saving' ? 'Saving…' : saveStatus === 'error' ? 'Could not save' : 'Saved'}
+                  {saveStatus === 'saving' ? 'Saving…' : saveStatus === 'error' ? 'Could not save' : saveStatus === 'paused' ? 'Auto-save paused' : 'Saved'}
                 </span>
-                {saveStatus === 'error' ? (
+                {saveStatus === 'error' || saveStatus === 'paused' ? (
                   <button type="button" onClick={() => void onRetrySave(activeTab.id)}>
-                    Retry
+                    {saveStatus === 'paused' ? 'Save (may overwrite external changes)' : 'Retry'}
                   </button>
                 ) : null}
               </div>
@@ -1415,6 +1419,7 @@ const TabEditor = ({
   bubbleCommands = AI_BUBBLE_MENU_COMMANDS,
   chatBubbleActions = [],
   onSendBubbleActionToChat,
+  selectionNavigation,
   onAddSelectionToChat,
   sendSelectionsImmediately = false,
   onSelectModel,
@@ -1422,6 +1427,7 @@ const TabEditor = ({
   onEditorMount,
 }: TabEditorProps) => {
   const isActiveRef = useRef(isActive)
+  const handledSelectionNavigationRef = useRef<string | null>(null)
   const editorRef = useRef<Editor | null>(null)
   const correctShortcutRef = useRef<(() => void) | null>(null)
   const surfaceRef = useRef<HTMLDivElement | null>(null)
@@ -1808,6 +1814,27 @@ const TabEditor = ({
   }, [editor, isActive])
 
   useEffect(() => {
+    if (!editor || !isActive || !selectionNavigation || handledSelectionNavigationRef.current === selectionNavigation.requestId) return
+    const frame = requestAnimationFrame(() => {
+      if (editor.isDestroyed) return
+      const { from, to, fingerprint: expectedFingerprint } = selectionNavigation.passage
+      const { doc } = editor.state
+      if (to > doc.content.size || fingerprint(doc.toString()) !== expectedFingerprint) return
+      const start = editor.view.domAtPos(from, 1)
+      const end = editor.view.domAtPos(to, -1)
+      const range = document.createRange()
+      range.setStart(start.node, start.offset)
+      range.setEnd(end.node, end.offset)
+      const surface = editor.view.dom.closest<HTMLElement>('.editor-surface')
+      if (surface && !range.collapsed) {
+        handledSelectionNavigationRef.current = selectionNavigation.requestId
+        flashPassage(surface, [range])
+      }
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [editor, isActive, selectionNavigation])
+
+  useEffect(() => {
     if (!editor || !isActive) return undefined
 
     const refresh = () => {
@@ -2124,11 +2151,17 @@ const TabEditor = ({
       return
     }
 
-    const { from, to } = editor.state.selection
-    const selectedText = from !== to ? editor.state.doc.textBetween(from, to, '\n') : ''
+    const { selection: currentSelection, doc } = editor.state
+    const selectedText = currentSelection.empty ? '' : doc.textBetween(currentSelection.from, currentSelection.to, '\n')
     if (!selectedText.trim()) {
       return
     }
+    const from = currentSelection instanceof AllSelection
+      ? TextSelection.near(doc.resolve(currentSelection.from), 1).from
+      : currentSelection.from
+    const to = currentSelection instanceof AllSelection
+      ? TextSelection.near(doc.resolve(currentSelection.to), -1).to
+      : currentSelection.to
     const id = `bubble-lock-${nextLockedRangeIdRef.current++}`
     const selection: BubbleRewriteSelection = {
       id,
@@ -2142,6 +2175,8 @@ const TabEditor = ({
     setBubbleMenuSelection({ from, to })
     requestAbortControllersRef.current.set(id, abortController)
     setLockedRanges((current) => [...current, { ...selection, status: 'running' }])
+    editor.view.dispatch(editor.state.tr.setSelection(TextSelection.near(doc.resolve(to), -1)))
+    editor.commands.focus()
     void Promise.resolve(onRunAiBubbleCommand(command, selection, abortController.signal))
       .then(() => {
         if (abortController.signal.aborted) return
@@ -2179,6 +2214,7 @@ const TabEditor = ({
       documentId: tab.id,
       documentName: tab.name,
       text,
+      passage: { from, to, fingerprint: fingerprint(editor.state.doc.toString()) },
     })
   }
 
@@ -2454,12 +2490,14 @@ type EditorPanelProps = {
   onCloseTab: (tabId: string) => void
   onCloseOtherTabs?: (tabId: string) => void
   onCloseAllTabs?: (tabId: string) => void
+  favorites?: FileNode[]
+  onToggleFavorite?: (file: FileNode) => void
   onCancelCloseTabs?: () => void
   onCancelCloseTab?: () => void
   onDiscardAndCloseTabs?: () => void
   onDiscardAndCloseTab?: (tabId: string) => void
   onSaveTab?: (tabId: string) => void | Promise<unknown>
-  tabSaveStates?: Record<string, 'saving' | 'saved' | 'error'>
+  tabSaveStates?: Record<string, 'saving' | 'saved' | 'error' | 'paused'>
   onSaveAndCloseTabs?: () => void | Promise<unknown>
   onSaveAndCloseTab?: (tabId: string) => void | Promise<unknown>
   onSelectTab: (tabId: string) => void
@@ -2468,7 +2506,7 @@ type EditorPanelProps = {
   onPdfMutation?: (tabId: string, serializePdf: () => Promise<Uint8Array>) => void
   persistedPdfRevisions?: Readonly<Record<string, number>>
   readPersistedPdf?: (tabId: string) => Promise<File>
-  pdfHighlightNavigation?: { documentId: string, highlightId: string, pageNumber: number, requestId: string } | null
+  sourceNavigation?: { documentId: string, requestId: string, source: WritingiAttachmentSnapshot['source'] } | null
   /** Kept by the application for this browser session only. */
   highlightContextSelections?: Readonly<Record<string, readonly string[]>>
   onHighlightContextSelectionChange?: (tabId: string, selectedHighlightIds: string[]) => void
@@ -2563,6 +2601,8 @@ export function EditorPanel({
   onCloseTab,
   onCloseOtherTabs = () => undefined,
   onCloseAllTabs = () => undefined,
+  favorites = [],
+  onToggleFavorite,
   onCancelCloseTabs,
   onCancelCloseTab,
   onDiscardAndCloseTabs,
@@ -2577,7 +2617,7 @@ export function EditorPanel({
   onPdfMutation,
   persistedPdfRevisions = {},
   readPersistedPdf,
-  pdfHighlightNavigation,
+  sourceNavigation,
   highlightContextSelections = {},
   onHighlightContextSelectionChange,
   onSavedHighlightsChange,
@@ -2599,6 +2639,14 @@ export function EditorPanel({
   onOpenSettings,
 }: EditorPanelProps) {
   const editorMapRef = useRef(new Map<string, Editor>())
+  const sourceTarget = useMemo(() => {
+    if (!sourceNavigation) return null
+    const { source, requestId } = sourceNavigation
+    if (source.kind === 'pdf-highlight') return { highlight: { ...source, requestId } }
+    if (source.kind === 'pdf-selection' && source.passages) return { selection: { passages: source.passages, requestId } }
+    if (source.kind === 'editor-selection' && source.passage) return { editorSelection: { passage: source.passage, requestId } }
+    return null
+  }, [sourceNavigation])
   const [activeEditor, setActiveEditor] = useState<Editor | null>(null)
   const [tabContextMenu, setTabContextMenu] = useState<TabContextMenuState | null>(null)
   const suggestionState = useSyncExternalStore(suggestionStore.subscribe, suggestionStore.getState)
@@ -2731,11 +2779,24 @@ export function EditorPanel({
           }
     : null
 
+  const contextMenuTab = openTabs.find((tab) => tab.id === tabContextMenu?.tabId)
   const tabContextMenuActions: ContextMenuAction[] = tabContextMenu
     ? [
       { id: 'close', label: 'Close', onSelect: () => handleTabClose(tabContextMenu.tabId) },
       { id: 'close-others', label: 'Close Others', onSelect: () => handleCloseOthers(tabContextMenu.tabId) },
       { id: 'close-all', label: 'Close All', onSelect: () => handleCloseAll(tabContextMenu.tabId) },
+      ...(contextMenuTab && contextMenuTab.kind !== 'prompt-builder' && isExplorerFavoriteEligible({
+        name: contextMenuTab.name,
+        isFolder: false,
+        isPlaceholder: false,
+        canFavorite: Boolean(onToggleFavorite),
+      }) ? [{
+        id: 'toggle-favorite',
+        label: favorites.some((favorite) => (favorite.documentId ?? favorite.id) === contextMenuTab.id)
+          ? 'Remove from Favorites'
+          : 'Add to Favorites',
+        onSelect: () => onToggleFavorite?.({ id: contextMenuTab.id, name: contextMenuTab.name, kind: 'file' }),
+      }] : []),
     ]
     : []
 
@@ -2852,7 +2913,8 @@ export function EditorPanel({
                       onPdfMutation={(serializePdf) => onPdfMutation?.(tab.id, serializePdf)}
                       persistedRevision={persistedPdfRevisions[tab.id]}
                       readPersistedPdf={readPersistedPdf}
-                      highlightNavigation={pdfHighlightNavigation?.documentId === tab.id ? pdfHighlightNavigation : null}
+                      highlightNavigation={sourceNavigation?.documentId === tab.id ? sourceTarget?.highlight : null}
+                      selectionNavigation={sourceNavigation?.documentId === tab.id ? sourceTarget?.selection : null}
                       selectedHighlightIds={highlightContextSelections[tab.id]}
                       onHighlightContextSelectionChange={onHighlightContextSelectionChange}
                       onSavedHighlightsChange={onSavedHighlightsChange}
@@ -2881,6 +2943,7 @@ export function EditorPanel({
                         bubbleCommands={bubbleCommands}
                         chatBubbleActions={chatBubbleActions}
                         onSendBubbleActionToChat={onSendBubbleActionToChat}
+                        selectionNavigation={sourceNavigation?.documentId === tab.id ? sourceTarget?.editorSelection : undefined}
                         onAddSelectionToChat={onAddSelectionToChat}
                         sendSelectionsImmediately={sendSelectionsImmediately}
                         onSelectModel={onSelectModel}

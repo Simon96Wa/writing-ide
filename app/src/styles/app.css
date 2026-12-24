@@ -244,10 +244,3 @@
 .app-unsaved-workspace-list li + li {
   margin-top: 6px;
 }
-
-.feedback-dialog-content {
-  min-width: 0;
-  margin: 0;
-  padding: 0;
-  border: 0;
-}

@@ -2,7 +2,7 @@
 
 ## Problem Statement
 
-The project currently passes lint with 76 warnings. The enforced warning budget prevents that number from growing, but the warnings still obscure new lifecycle mistakes and identify real maintenance risks in central application, Explorer, Editor, Chat, PDF, Settings, Feedback, and file-access paths.
+The project currently passes lint with 76 warnings. The enforced warning budget prevents that number from growing, but the warnings still obscure new lifecycle mistakes and identify real maintenance risks in central application, Explorer, Editor, Chat, PDF, Settings, and file-access paths.
 
 The warning set contains missing Hook dependencies, synchronous state transitions inside Effects, render-time Ref access, mixed component/helper exports that weaken Fast Refresh, and one obsolete assignment. Some warnings sit at third-party Adapter boundaries where careless cleanup could change writer-visible behavior. Treating them as one bulk cleanup would make regressions difficult to localize and review.
 
@@ -24,7 +24,7 @@ After all domain slices pass, remove the final file-access warning, set the stan
 8. As a writer, I want Editor formatting, selection, Bubble Rewrite Request locks, and suggestion review behavior unchanged during cleanup.
 9. As a returning writer, I want workspace restoration, Document identity, tabs, saving, and Panel behavior unchanged during application orchestration cleanup.
 10. As a writer, I want Chat Threads, background runs, cancellation, persistence, and offline history unchanged during runtime cleanup.
-11. As a writer, I want Settings, model selection, Project Feedback, menus, and popovers to reset and reopen consistently.
+11. As a writer, I want Settings, model selection, menus, and popovers to reset and reopen consistently.
 12. As a writer, I want PDF rendering, navigation, selection, annotations, dirty state, and explicit Save behavior unchanged during Ref cleanup.
 13. As an offline writer, I want local Documents and persisted Thread history to remain usable without silent server requests.
 14. As a reviewer, I want each warning-removal slice protected by existing high-level behavior contracts, so that lint compliance does not replace product verification.
@@ -56,7 +56,7 @@ After all domain slices pass, remove the final file-access warning, set the stan
 - Editor cleanup is protected by Tiptap Markdown, selection-lock, Bubble Rewrite Request, and suggestion-review contracts.
 - Application cleanup is protected by application composition, workspace restoration, Document persistence, and responsive Panel tests.
 - Assistant runtime cleanup is protected by Thread repository, provider-backed background-run, cancellation, branch, and offline-history contracts.
-- Supporting UI cleanup is protected by focused Chat, Settings, Project Feedback, Context Menu, Popover, and model-picker tests.
+- Supporting UI cleanup is protected by focused Chat, Settings, Context Menu, Popover, and model-picker tests.
 - PDF cleanup is protected by local PDF.js fixtures and focused PdfViewerTab contracts.
 - Existing test seams are preferred. New tests are added only where current behavior is not observable at a stable Seam.
 - Every slice runs typecheck and its focused suites. The final slice runs lint with a zero-warning budget, typecheck, production build, and three consecutive complete-suite runs.

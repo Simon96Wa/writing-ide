@@ -320,7 +320,7 @@ export class BrowserWorkspaceFileAccess implements WorkspaceFileAccess {
     if (!document || document.favoriteOrder === null) return
 
     const nextDocuments = new Map(this.documents)
-    if (document.isFileEntry) {
+    if (document.isFileEntry || await this.findDirectoryFileId(document.handle)) {
       nextDocuments.set(document.id, { ...document, favoriteOrder: null })
     } else {
       nextDocuments.delete(document.id)

@@ -98,7 +98,6 @@ import { EditorConfirmDialog, EditorPanel } from './components/EditorPanel'
 import { ChatPanel, type ImmediateSelection } from './components/ChatPanel'
 import { GlobalTooltipLayer } from './components/GlobalTooltipLayer'
 import { AssistantSettingsDialog } from './components/AssistantSettingsDialog'
-import { ProjectFeedbackDialog } from './components/ProjectFeedbackDialog'
 import { OfflineAppInstallBanner } from './components/OfflineAppInstallBanner'
 import { OfflineAppUpdateBanner } from './components/OfflineAppUpdateBanner'
 import { suggestionStore } from './suggestions/store'
@@ -136,12 +135,6 @@ import {
   saveCachedAssistantModelCatalog,
   type AssistantModelOption,
 } from './assistant/model-catalog'
-import { getBrowserId } from './feedback/browser-identity'
-import { browserProjectFeedbackStore, type ProjectFeedbackStore } from './feedback/project-feedback-store'
-import {
-  createProjectFeedbackWorkflow,
-  type ProjectFeedbackWorkflow,
-} from './feedback/project-feedback-workflow'
 import {
   getWorkspaceCapabilities,
   SAMPLE_WORKSPACE_READ_ONLY_MESSAGE,
@@ -185,7 +178,6 @@ type AppProps = {
   chatApi?: string
   workspaceFileAccess?: WorkspaceFileAccess
   sampleWorkspaceEnabled?: boolean
-  projectFeedbackStore?: ProjectFeedbackStore
   offlineAppOrchestrator?: OfflineAppOrchestrator
   pwaFileLaunchQueue?: PwaFileLaunchQueue
   connectivityCapabilities?: ConnectivityCapabilities
@@ -512,7 +504,6 @@ function App({
   chatApi,
   workspaceFileAccess = browserWorkspaceFileAccess,
   sampleWorkspaceEnabled,
-  projectFeedbackStore = browserProjectFeedbackStore,
   offlineAppOrchestrator,
   pwaFileLaunchQueue,
   connectivityCapabilities,
@@ -572,29 +563,7 @@ function App({
     loadCachedAssistantModelCatalog(assistantSettings.apiKey)?.models ?? [],
   )
   const [modelCatalogMessage, setModelCatalogMessage] = useState<string | null>(null)
-  const [browserId] = useState(() => getBrowserId())
-  const [isProjectFeedbackOpen, setIsProjectFeedbackOpen] = useState(false)
   const [isAssistantSettingsOpen, setIsAssistantSettingsOpen] = useState(false)
-  const [hasProjectFeedbackDraft, setHasProjectFeedbackDraft] = useState(false)
-  const projectFeedbackWorkflowRef = useRef<ProjectFeedbackWorkflow | null>(null)
-  const projectFeedbackWorkflow = projectFeedbackWorkflowRef.current ?? (
-    projectFeedbackWorkflowRef.current = createProjectFeedbackWorkflow({
-      store: projectFeedbackStore,
-      browserId,
-      getAvailability: () => {
-        const state = connectivityRef.current?.getState()
-        return {
-          isAvailable: state?.isAvailable ?? false,
-          unavailableMessage: state?.unavailableMessage ?? null,
-        }
-      },
-    })
-  )
-  const projectFeedbackState = useSyncExternalStore(
-    projectFeedbackWorkflow.subscribe,
-    projectFeedbackWorkflow.getState,
-    projectFeedbackWorkflow.getState,
-  )
   const [initialSuggestionState] = useState(() => suggestionStore.getState())
   const [selectedChatThreadId, setSelectedChatThreadId] = useState<string | undefined>()
   const [chatThreadListError, setChatThreadListError] = useState<string | null>(null)
@@ -746,15 +715,16 @@ function App({
   // Composer drafts deliberately live only for this App session. Sent snapshots
   // move into the existing UI-message/IndexedDB history path.
   const [pendingChatAttachments, setPendingChatAttachments] = useState<PendingWritingiAttachment[]>([])
-  const [pdfHighlightNavigation, setPdfHighlightNavigation] = useState<{
+  const [sourceNavigation, setSourceNavigation] = useState<{
     documentId: string
-    highlightId: string
-    pageNumber: number
     requestId: string
+    source: WritingiAttachmentSnapshot['source']
   } | null>(null)
+  const sourceRequestRef = useRef(0)
   const attachmentCaptureGenerationRef = useRef(0)
   const explorerAttachmentCapturesRef = useRef(new Map<string, string>())
-  const [isAiFeaturesEnabled, setIsAiFeaturesEnabled] = useState(loadAiFeaturesEnabled)
+  const [aiFeaturesPreference, setAiFeaturesPreference] = useState(loadAiFeaturesEnabled)
+  const isAiFeaturesEnabled = aiFeaturesPreference && Boolean(assistantSettings.apiKey.trim())
   const [sendSelectionsImmediately, setSendSelectionsImmediately] = useState(false)
   const [immediateSelection, setImmediateSelection] = useState<ImmediateSelection | null>(null)
   const [immediateSendNotice, setImmediateSendNotice] = useState<string | null>(null)
@@ -763,9 +733,11 @@ function App({
   const saveErrorTimersRef = useRef(new Map<string, ReturnType<typeof setTimeout>>())
   const attachmentErrorDismissalTimersRef = useRef(new Map<string, number>())
   const saveQueuesRef = useRef(new Map<string, Promise<boolean>>())
+  const reopenRequestsRef = useRef(new Map<string, object>())
+  const pausedAutoSaveTabsRef = useRef(new Set<string>())
   const pdfMutationSerializersRef = useRef(new Map<string, () => Promise<Uint8Array>>())
   const pendingPdfBytesRef = useRef(new Map<string, Uint8Array>())
-  const [tabSaveStates, setTabSaveStates] = useState<Record<string, 'saving' | 'saved' | 'error'>>({})
+  const [tabSaveStates, setTabSaveStates] = useState<Record<string, 'saving' | 'saved' | 'error' | 'paused'>>({})
   const processedSuggestionMessagesRef = useRef(
     new Set<string>(
       [],
@@ -788,10 +760,10 @@ function App({
       return
     }
 
-    const hasExplorerAttachment = pendingChatAttachments.some((attachment) => (
-      (attachment.status === 'ready' ? attachment.snapshot.source : attachment.source).kind === 'explorer-document'
-      && (attachment.status === 'ready' ? attachment.snapshot.source : attachment.source).documentId === capturedTab.id
-    ))
+    const hasExplorerAttachment = pendingChatAttachments.some((attachment) => {
+      const source = attachment.status === 'ready' ? attachment.snapshot.source : attachment.source
+      return source.kind === 'explorer-document' && source.documentId === capturedTab.id
+    })
     if (hasExplorerAttachment) {
       setPendingChatAttachments((attachments) => attachments.filter((attachment) => (
         (attachment.status === 'ready' ? attachment.snapshot.source : attachment.source).kind !== 'active-document'
@@ -1001,6 +973,12 @@ function App({
     openTabsRef.current = nextTabs
     setOpenTabs(nextTabs)
     const openTabIds = new Set(nextTabs.map((tab) => tab.id))
+    for (const tabId of pausedAutoSaveTabsRef.current) {
+      if (!openTabIds.has(tabId)) pausedAutoSaveTabsRef.current.delete(tabId)
+    }
+    for (const tabId of reopenRequestsRef.current.keys()) {
+      if (!openTabIds.has(tabId)) reopenRequestsRef.current.delete(tabId)
+    }
     setPersistedPdfRevisions((previous) => {
       const retained = Object.entries(previous).filter(([tabId]) => openTabIds.has(tabId))
       return retained.length === Object.keys(previous).length
@@ -1016,6 +994,13 @@ function App({
       saveTimersRef.current.delete(tabId)
     }
   }, [])
+
+  const pauseAutoSaveForReopen = useCallback((tabId: string) => {
+    clearScheduledSave(tabId)
+    pausedAutoSaveTabsRef.current.add(tabId)
+    setTabSaveStates((previous) => ({ ...previous, [tabId]: 'paused' }))
+    setTabWarning('Could not reload this file while it has unsaved changes or is saving. Automatic saving is paused. Saving may overwrite changes made outside Writingi; save or close the document before reopening.')
+  }, [clearScheduledSave])
 
   const clearSaveError = useCallback((tabId: string) => {
     const timer = saveErrorTimersRef.current.get(tabId)
@@ -1314,15 +1299,6 @@ function App({
     }
   }, [assistantSettings.apiKey, connectivityState.isAvailable])
 
-  useEffect(() => {
-    if (!isProjectFeedbackOpen || !connectivityState.isAvailable) {
-      return
-    }
-
-    void projectFeedbackWorkflow.load()
-    return projectFeedbackWorkflow.cancelLoad
-  }, [connectivityState.isAvailable, isProjectFeedbackOpen, projectFeedbackWorkflow])
-
   const buildChatRequestBody = useCallback(async () => {
     await promptConfigStore.hydrate()
     const settings = assistantSettingsStore.getState().settings
@@ -1504,32 +1480,6 @@ function App({
     }
   }, [applyPanelEvent])
 
-  const closeProjectFeedback = useCallback(() => {
-    if (!isProjectFeedbackOpen) {
-      return true
-    }
-
-    if (
-      hasProjectFeedbackDraft
-      && !window.confirm('You have unsaved feedback text. Discard it and close the feedback board?')
-    ) {
-      return false
-    }
-
-    setIsProjectFeedbackOpen(false)
-    setHasProjectFeedbackDraft(false)
-    return true
-  }, [hasProjectFeedbackDraft, isProjectFeedbackOpen])
-
-  const closeUtilityDialogs = useCallback(() => {
-    if (!closeProjectFeedback()) {
-      return false
-    }
-
-    setIsAssistantSettingsOpen(false)
-    return true
-  }, [closeProjectFeedback])
-
   const handleLayout = useCallback((nextLayout: Record<string, number>) => {
     applyPanelEvent({ type: 'resize-completed', layout: nextLayout })
   }, [applyPanelEvent])
@@ -1652,6 +1602,7 @@ function App({
         pendingPdfBytesRef.current.delete(tabId)
       }
       if (didPersistLatestContent) {
+        if (pausedAutoSaveTabsRef.current.delete(tabId)) setTabWarning(null)
         updateOpenTabs((prev) => prev.map((candidate) => (
           candidate.id === tabId ? { ...candidate, isDirty: false } : candidate
         )))
@@ -1675,7 +1626,11 @@ function App({
   }, [activeWorkspaceFileAccess, clearSaveError, clearScheduledSave, showSaveError, updateOpenTabs, workspaceCapabilities.canSave])
 
   const scheduleSaveTab = useCallback((tabId: string) => {
-    if (!workspaceCapabilities.canSave) return
+    if (reopenRequestsRef.current.has(tabId)) {
+      pauseAutoSaveForReopen(tabId)
+      return
+    }
+    if (!workspaceCapabilities.canSave || pausedAutoSaveTabsRef.current.has(tabId)) return
 
     clearScheduledSave(tabId)
     setTabSaveStates((prev) => ({ ...prev, [tabId]: 'saving' }))
@@ -1683,7 +1638,7 @@ function App({
       saveTimersRef.current.delete(tabId)
       void handleSaveTab(tabId)
     }, 1_000))
-  }, [clearScheduledSave, handleSaveTab, workspaceCapabilities.canSave])
+  }, [clearScheduledSave, handleSaveTab, pauseAutoSaveForReopen, workspaceCapabilities.canSave])
 
   const handleSaveTabs = useCallback(async (tabIds: string[]) => {
     for (const tabId of tabIds) {
@@ -1860,6 +1815,58 @@ function App({
     }
   }, [tree, workspaceFileAccess])
 
+  const refreshOpenDocument = useCallback(async (tabId: string, fileAccess: WorkspaceFileAccess) => {
+    const request = {}
+    reopenRequestsRef.current.set(tabId, request)
+    const tab = openTabsRef.current.find((candidate) => candidate.id === tabId)
+    if (!tab) return
+    if (tab.isDirty || saveTimersRef.current.has(tabId) || saveQueuesRef.current.has(tabId)) {
+      pauseAutoSaveForReopen(tabId)
+      reopenRequestsRef.current.delete(tabId)
+      return
+    }
+    try {
+      let content: string | undefined
+      let pdfFile: File | undefined
+      if (tab.kind === 'pdf') {
+        if (!fileAccess.readBinaryFile || !tab.pdfFile) throw new Error('PDF reader is unavailable.')
+        const nextFile = await fileAccess.readBinaryFile(tabId)
+        // A browser File snapshot may become unreadable after an external edit.
+        const [previousBytes, nextBytes] = await Promise.all([
+          tab.pdfFile.arrayBuffer().catch(() => null),
+          nextFile.arrayBuffer(),
+        ])
+        const previous = previousBytes ? new Uint8Array(previousBytes) : null
+        const next = new Uint8Array(nextBytes)
+        if (!previous || previous.length !== next.length || previous.some((byte, index) => byte !== next[index])) {
+          pdfFile = nextFile
+        }
+      } else {
+        content = await fileAccess.readFile(tabId)
+      }
+      if (reopenRequestsRef.current.get(tabId) !== request) return
+      const current = openTabsRef.current.find((candidate) => candidate.id === tabId)
+      if (!current) return
+      if (current !== tab || current.isDirty || saveTimersRef.current.has(tabId) || saveQueuesRef.current.has(tabId)) {
+        if (current.isDirty || saveTimersRef.current.has(tabId) || saveQueuesRef.current.has(tabId)) pauseAutoSaveForReopen(tabId)
+        else setTabWarning('The document changed while it was being reloaded. Please reopen it again.')
+        return
+      }
+      if (pdfFile || (content !== undefined && content !== tab.content)) {
+        updateOpenTabs((tabs) => tabs.map((candidate) => candidate.id === tabId
+          ? { ...candidate, ...(pdfFile ? { pdfFile } : { content: content! }) }
+          : candidate))
+      }
+      setTabWarning(null)
+    } catch {
+      if (reopenRequestsRef.current.get(tabId) === request && openTabsRef.current.includes(tab)) {
+        setTabWarning(`Could not reload ${tab.name}. The open document has not been changed.`)
+      }
+    } finally {
+      if (reopenRequestsRef.current.get(tabId) === request) reopenRequestsRef.current.delete(tabId)
+    }
+  }, [pauseAutoSaveForReopen, updateOpenTabs])
+
   const addFileEntryToExplorer = useCallback(async (result: FileEntrySnapshot) => {
     const isLeavingSampleWorkspace = workspaceModeRef.current === 'sample'
     workspaceModeRef.current = 'real'
@@ -1909,6 +1916,7 @@ function App({
     )
     if (existingTab) {
       setActiveTabId(result.file.id)
+      await refreshOpenDocument(result.file.id, workspaceFileAccess)
       return
     }
     let newTab: OpenTab
@@ -1937,7 +1945,7 @@ function App({
     }
     updateOpenTabs((tabs) => openTabAsPreview(tabs, newTab))
     setActiveTabId(result.file.id)
-  }, [resetWorkspaceState, restorePanelViewAfterOnboarding, tree, updateOpenTabs, workspaceFileAccess])
+  }, [refreshOpenDocument, resetWorkspaceState, restorePanelViewAfterOnboarding, tree, updateOpenTabs, workspaceFileAccess])
 
   const handlePickFile = useCallback(async () => {
     if (!workspaceFileAccess.pickFile) {
@@ -2222,10 +2230,7 @@ function App({
   }, [getDocumentDepartureController])
 
   const handleOpenSampleWorkspace = useCallback(() => {
-    if (!closeUtilityDialogs()) {
-      return
-    }
-
+    setIsAssistantSettingsOpen(false)
     if (workspaceMode === 'sample') {
       return
     }
@@ -2233,13 +2238,10 @@ function App({
     requestWorkspaceSwitch('sample', async () => {
       await showSampleWorkspace()
     })
-  }, [closeUtilityDialogs, requestWorkspaceSwitch, showSampleWorkspace, workspaceMode])
+  }, [requestWorkspaceSwitch, showSampleWorkspace, workspaceMode])
 
   const handleToggleSampleWorkspace = useCallback(() => {
-    if (!closeUtilityDialogs()) {
-      return
-    }
-
+    setIsAssistantSettingsOpen(false)
     if (workspaceMode === 'sample') {
       if (hasRestorableExplorerEntriesRef.current) {
         void restoreRealWorkspace()
@@ -2251,7 +2253,7 @@ function App({
     }
 
     handleOpenSampleWorkspace()
-  }, [closeUtilityDialogs, handleOpenSampleWorkspace, restoreRealWorkspace, showEmptyWorkspace, workspaceMode])
+  }, [handleOpenSampleWorkspace, restoreRealWorkspace, showEmptyWorkspace, workspaceMode])
 
   const handleRequestAddDirectory = useCallback(() => {
     if (workspaceMode === 'real' && tree) {
@@ -2320,17 +2322,31 @@ function App({
   }, [activeTabId, didFinishInitialWorkspaceRestore, workspaceMode])
 
   const handleOpenFile = useCallback(
-    async (node: FileNode, openMode: OpenMode = 'preview') => {
+    async (node: FileNode, openMode: OpenMode = 'preview', refreshExisting = true) => {
       if (!isEditableFile(node.name) && !isPdfDocument(node.name)) {
         setTabWarning('Could not open the selected file.')
         return
+      }
+      const alreadyOpen = openTabsRef.current.find((tab) => tab.id === (node.documentId ?? node.id))
+      const resolvingRequest = refreshExisting && alreadyOpen ? {} : null
+      if (resolvingRequest && alreadyOpen) reopenRequestsRef.current.set(alreadyOpen.id, resolvingRequest)
+      if (refreshExisting && alreadyOpen && (alreadyOpen.isDirty || saveTimersRef.current.has(alreadyOpen.id))) {
+        pauseAutoSaveForReopen(alreadyOpen.id)
       }
       let document = node
       try {
         document = await activeWorkspaceFileAccess.resolveDocument?.(node.id) ?? node
       } catch {
+        if (alreadyOpen && resolvingRequest) {
+          if (reopenRequestsRef.current.get(alreadyOpen.id) !== resolvingRequest) return
+          reopenRequestsRef.current.delete(alreadyOpen.id)
+        }
         setTabWarning('Could not open the selected file.')
         return
+      }
+      if (alreadyOpen && resolvingRequest) {
+        if (reopenRequestsRef.current.get(alreadyOpen.id) !== resolvingRequest) return
+        reopenRequestsRef.current.delete(alreadyOpen.id)
       }
       const existing = openTabsRef.current.find((tab) => tab.id === document.id)
       if (existing) {
@@ -2341,7 +2357,11 @@ function App({
         }
         setActiveTabId(existing.id)
         refreshDocumentViews()
-        setTabWarning(null)
+        if (refreshExisting) {
+          await refreshOpenDocument(existing.id, activeWorkspaceFileAccess)
+        } else {
+          setTabWarning(null)
+        }
         return
       }
       try {
@@ -2386,7 +2406,7 @@ function App({
         setTabWarning('Could not open the selected file.')
       }
     },
-    [activeWorkspaceFileAccess, handleRefreshWorkspace, refreshDocumentViews, removeFileEntryFromExplorer, updateOpenTabs],
+    [activeWorkspaceFileAccess, handleRefreshWorkspace, pauseAutoSaveForReopen, refreshDocumentViews, refreshOpenDocument, removeFileEntryFromExplorer, updateOpenTabs],
   )
 
   const getChatAttachmentTooltipPath = useCallback((documentId: string) => (
@@ -2401,20 +2421,22 @@ function App({
       id: documentId,
       name: fileLookup.get(documentId) ?? documentId.split('/').at(-1) ?? documentId,
       kind: 'file',
-    }, openMode)
+    }, openMode, false)
   }, [fileLookup, handleOpenFile])
 
-  const handleOpenPdfHighlight = useCallback((documentId: string, highlightId: string, pageNumber: number) => {
-    void (async () => {
-      await handleOpenFile({
-        id: documentId,
-        name: fileLookup.get(documentId) ?? documentId.split('/').at(-1) ?? documentId,
-        kind: 'file',
-      })
-      if (openTabsRef.current.some((tab) => tab.id === documentId && tab.kind === 'pdf')) {
-        setPdfHighlightNavigation({ documentId, highlightId, pageNumber, requestId: globalThis.crypto.randomUUID() })
-      }
-    })()
+  const handleOpenSource = useCallback(async (source: WritingiAttachmentSnapshot['source']) => {
+    const request = ++sourceRequestRef.current
+    setSourceNavigation(null)
+    const { documentId } = source
+    if (!documentId) return
+    await handleOpenFile({
+      id: documentId,
+      name: fileLookup.get(documentId) ?? documentId.split('/').at(-1) ?? documentId,
+      kind: 'file',
+    }, 'preview', false)
+    if (request === sourceRequestRef.current && openTabsRef.current.some((tab) => tab.id === documentId)) {
+      setSourceNavigation({ documentId, source, requestId: globalThis.crypto.randomUUID() })
+    }
   }, [fileLookup, handleOpenFile])
 
   const handleCreateFile = useCallback(async (parentId: string, name: string) => {
@@ -2724,7 +2746,7 @@ function App({
       tabIds.forEach((tabId) => delete next[tabId])
       return next
     })
-    setPdfHighlightNavigation((request) => request && closeTabIds.has(request.documentId) ? null : request)
+    setSourceNavigation((request) => request && closeTabIds.has(request.documentId) ? null : request)
 
     updateOpenTabs((prev) => {
       const nextTabs = prev.filter((tab) => !closeTabIds.has(tab.id))
@@ -3009,15 +3031,12 @@ function App({
   ])
 
   const handleMenuTogglePanel = useCallback((panelId: PanelId) => {
-    if (!closeUtilityDialogs()) {
-      return
-    }
-
+    setIsAssistantSettingsOpen(false)
     handleTogglePanel(panelId)
-  }, [closeUtilityDialogs, handleTogglePanel])
+  }, [handleTogglePanel])
 
   const handleOpenPromptBuilder = useCallback(() => {
-    if (!closeUtilityDialogs()) return
+    setIsAssistantSettingsOpen(false)
     if (!openTabsRef.current.some((tab) => tab.id === PROMPT_BUILDER_TAB_ID)) {
       updateOpenTabs((tabs) => [...tabs, {
         id: PROMPT_BUILDER_TAB_ID,
@@ -3030,32 +3049,11 @@ function App({
     }
     setActiveTabId(PROMPT_BUILDER_TAB_ID)
     if (!panelState.visibility.editor) handleTogglePanel('editor')
-  }, [closeUtilityDialogs, handleTogglePanel, panelState.visibility.editor, updateOpenTabs])
-
-  const handleOpenProjectFeedback = useCallback(() => {
-    if (!connectivityState.isAvailable) {
-      return
-    }
-    setIsAssistantSettingsOpen(false)
-    setIsProjectFeedbackOpen(true)
-  }, [connectivityState.isAvailable])
-
-  const handleToggleProjectFeedback = useCallback(() => {
-    if (isProjectFeedbackOpen) {
-      closeProjectFeedback()
-      return
-    }
-
-    handleOpenProjectFeedback()
-  }, [closeProjectFeedback, handleOpenProjectFeedback, isProjectFeedbackOpen])
+  }, [handleTogglePanel, panelState.visibility.editor, updateOpenTabs])
 
   const handleOpenAssistantSettings = useCallback(() => {
-    if (!closeProjectFeedback()) {
-      return
-    }
-
     setIsAssistantSettingsOpen(true)
-  }, [closeProjectFeedback])
+  }, [])
 
   const handleToggleAssistantSettings = useCallback(() => {
     if (isAssistantSettingsOpen) {
@@ -3067,14 +3065,14 @@ function App({
   }, [handleOpenAssistantSettings, isAssistantSettingsOpen])
 
   const handleHomeClick = useCallback(() => {
-    const hasSettingsMenuViewOpen = isAssistantSettingsOpen || isProjectFeedbackOpen || workspaceMode === 'sample'
+    const hasSettingsMenuViewOpen = isAssistantSettingsOpen || workspaceMode === 'sample'
 
     if (!hasSettingsMenuViewOpen) {
       resetPanelLayout()
       return
     }
 
-    if (!closeUtilityDialogs()) return
+    setIsAssistantSettingsOpen(false)
 
     if (workspaceMode === 'sample') {
       if (hasRestorableExplorerEntriesRef.current) void restoreRealWorkspace()
@@ -3084,9 +3082,7 @@ function App({
 
     showAllPanels()
   }, [
-    closeUtilityDialogs,
     isAssistantSettingsOpen,
-    isProjectFeedbackOpen,
     resetPanelLayout,
     restoreRealWorkspace,
     showAllPanels,
@@ -3099,14 +3095,11 @@ function App({
       case 'open-settings':
         handleOpenAssistantSettings()
         return
-      case 'open-feedback':
-        handleOpenProjectFeedback()
-        return
       case 'open-help':
         handleOpenSampleWorkspace()
         return
     }
-  }, [handleOpenAssistantSettings, handleOpenProjectFeedback, handleOpenSampleWorkspace])
+  }, [handleOpenAssistantSettings, handleOpenSampleWorkspace])
 
   const consumeDeeplinkHash = useCallback(() => {
     const intent = parseAppDeeplink(window.location.hash)
@@ -3290,7 +3283,7 @@ function App({
       return
     }
 
-    setIsAiFeaturesEnabled((current) => {
+    setAiFeaturesPreference((current) => {
       const next = !current
       saveAiFeaturesEnabled(next)
       return next
@@ -3367,14 +3360,6 @@ function App({
             onTogglePanel={handleMenuTogglePanel}
             onOpenHelp={handleToggleSampleWorkspace}
             isHelpActive={workspaceMode === 'sample'}
-            onOpenFeedback={handleToggleProjectFeedback}
-            isFeedbackDisabled={!connectivityState.isAvailable}
-            feedbackTooltip={
-              connectivityState.isAvailable
-                ? 'Feedback'
-                : (connectivityState.unavailableMessage ?? 'Project feedback is unavailable.')
-            }
-            isFeedbackOpen={isProjectFeedbackOpen}
             onOpenSettings={handleToggleAssistantSettings}
             isSettingsOpen={isAssistantSettingsOpen}
             onOpenPromptBuilder={handleOpenPromptBuilder}
@@ -3498,6 +3483,8 @@ function App({
                   onCloseTab={handleRequestCloseTab}
                   onCloseOtherTabs={handleRequestCloseOtherTabs}
                   onCloseAllTabs={handleRequestCloseAllTabs}
+                  favorites={favorites}
+                  onToggleFavorite={workspaceMode === 'real' ? handleToggleFavorite : undefined}
                   onCancelCloseTabs={handleCancelCloseTabs}
                   onDiscardAndCloseTabs={() => void getDocumentDepartureController().discard()}
                   onSaveTab={handleSaveTab}
@@ -3509,7 +3496,7 @@ function App({
                   onPdfMutation={handlePdfMutation}
                   persistedPdfRevisions={persistedPdfRevisions}
                   readPersistedPdf={readPersistedPdf}
-                  pdfHighlightNavigation={pdfHighlightNavigation}
+                  sourceNavigation={sourceNavigation}
                   highlightContextSelections={highlightContextSelections}
                   onHighlightContextSelectionChange={handleHighlightContextSelectionChange}
                   onSavedHighlightsChange={handleSavedHighlightsChange}
@@ -3571,10 +3558,23 @@ function App({
                   hasActiveEditableDocument={Boolean(activeTab && isEditableFile(activeTab.name))}
                   onStartNewThread={handleStartNewChatThread}
                   pendingAttachments={pendingChatAttachments}
+                  onAddChatSelection={(text, passage) => {
+                    setPendingChatAttachments((attachments) => [...attachments, {
+                      status: 'ready',
+                      snapshot: {
+                        version: 1,
+                        id: `writingi-${globalThis.crypto.randomUUID()}`,
+                        source: { kind: 'chat-selection', passage },
+                        label: 'Selection from chat',
+                        text,
+                      },
+                    }])
+                    handleFocusChatComposer()
+                  }}
                   onRemovePendingAttachment={handleRemovePendingChatAttachment}
                   getAttachmentTooltipPath={getChatAttachmentTooltipPath}
                   onOpenAttachmentDocument={handleOpenAttachmentDocument}
-                  onOpenPdfHighlight={handleOpenPdfHighlight}
+                  onOpenSource={handleOpenSource}
                   isAttachmentSnapshotPending={isAttachmentSnapshotPending}
                   attachmentBlockMessage={attachmentBlockMessage}
                   sendSelectionsImmediately={sendSelectionsImmediately}
@@ -3755,24 +3755,6 @@ function App({
           onMigrate={assistantSettingsStore.migrateApiKey}
           onRemove={assistantSettingsStore.removeApiKey}
           onRetry={assistantSettingsStore.retry}
-        />
-        <ProjectFeedbackDialog
-          isOpen={isProjectFeedbackOpen}
-          isLoading={projectFeedbackState.status === 'loading'}
-          unavailableMessage={connectivityState.isAvailable
-            ? null
-            : connectivityState.unavailableMessage}
-          browserId={browserId}
-          entries={projectFeedbackState.file.entries}
-          errorMessage={projectFeedbackState.errorMessage}
-          mutationErrorMessage={projectFeedbackState.mutationErrorMessage}
-          pendingMutationCount={projectFeedbackState.pendingMutationCount}
-          onCreateEntry={projectFeedbackWorkflow.create}
-          onDeleteEntry={projectFeedbackWorkflow.delete}
-          onToggleUpvote={projectFeedbackWorkflow.toggleUpvote}
-          onUpdateEntry={projectFeedbackWorkflow.update}
-          onDraftChange={setHasProjectFeedbackDraft}
-          onClose={closeProjectFeedback}
         />
         <GlobalTooltipLayer />
       </div>
