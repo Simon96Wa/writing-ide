@@ -48,7 +48,7 @@ vi.mock('../components/ExplorerPanel', () => ({
 }))
 
 vi.mock('../components/EditorPanel', () => ({
-  EditorPanel: () => <div data-testid="panel-editor" />,
+  EditorPanel: ({ chatView }: { chatView: ReactNode }) => chatView,
 }))
 
 vi.mock('../components/ChatPanel', () => ({
@@ -242,38 +242,6 @@ describe('App chat persistence seam', () => {
 
     const props = (chatPanelMock.mock.calls.at(-1) as [Record<string, unknown>] | undefined)?.[0]
     expect(props?.isOverviewLoading).toBe(false)
-  })
-
-  it('returns to the overview when the chat panel is reopened', async () => {
-    useIdeChatRuntimeMock.mockReturnValue(runtimeResult())
-
-    render(<App workspaceFileAccess={workspaceFileAccess} />)
-
-    act(() => {
-      const options = useIdeChatRuntimeMock.mock.calls.at(-1)?.[0] as {
-        onThreadIdChange?: (threadId: string | undefined) => void
-      } | undefined
-      options?.onThreadIdChange?.('thread-a')
-    })
-
-    await waitFor(() => {
-      const props = (chatPanelMock.mock.calls.at(-1) as [Record<string, unknown>] | undefined)?.[0]
-      expect(props?.mode).toBe('thread')
-    })
-
-    act(() => {
-      const props = (chatPanelMock.mock.calls.at(-1) as [Record<string, unknown>] | undefined)?.[0]
-      ;(props?.onToggleCollapse as (() => void) | undefined)?.()
-    })
-    act(() => {
-      const props = (chatPanelMock.mock.calls.at(-1) as [Record<string, unknown>] | undefined)?.[0]
-      ;(props?.onToggleCollapse as (() => void) | undefined)?.()
-    })
-
-    await waitFor(() => {
-      const props = (chatPanelMock.mock.calls.at(-1) as [Record<string, unknown>] | undefined)?.[0]
-      expect(props?.mode).toBe('overview')
-    })
   })
 
   it('retains the latest chat suggestion batch for each Document when visible history changes', async () => {

@@ -2,6 +2,10 @@
 
 Der Quellcode und seine Tests beschreiben das aktuelle Verhalten. Diese Dokumentation bewahrt nur Entscheidungen, deren Kontext sonst schwer rekonstruierbar wäre.
 
+## Konzepte
+
+- [Arbeitsfläche mit bis zu zwei Bereichen](split-view-concept.md) (Anforderungsklärung)
+
 ## Architekturentscheidungen
 
 - [0001 Workspace access boundary](adr/0001-workspace-access-boundary.md)

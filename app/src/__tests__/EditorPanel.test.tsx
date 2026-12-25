@@ -11,7 +11,7 @@ import {
   hasAiBubbleMenuTextSelection,
 } from '../components/EditorPanel'
 import { suggestionStore } from '../suggestions/store'
-import type { OpenTab } from '../types/editor'
+import { chatTab, type OpenTab } from '../types/editor'
 import type { AiBubbleMenuCommand } from '../assistant-ui/ai-bubble-menu-commands'
 import { AI_BUBBLE_MENU_COMMANDS } from '../assistant-ui/ai-bubble-menu-commands'
 import type { BubbleRewriteSelection } from '../assistant-ui/locked-ranges'
@@ -3288,6 +3288,8 @@ describe('EditorPanel tab state', () => {
   afterEach(() => {
     cleanup()
     suggestionStore.reset()
+    localStorage.removeItem('ai-writing-ide:editor-split')
+    vi.restoreAllMocks()
   })
 
   it('keeps the current selection visible in a passive state after editor blur', async () => {
@@ -3442,7 +3444,280 @@ describe('EditorPanel tab state', () => {
     expect(onLockTab).toHaveBeenCalledExactlyOnceWith('tab-2')
   })
 
-  it('opens a tab context menu on right-click and selects the clicked tab', () => {
+  it('keeps the document toolbar in its group when Chat opens and receives focus', async () => {
+    const tabs = [createOpenTab('First document'), createSecondOpenTab('Second document')]
+    const renderPanel = (chatOpen: boolean) => (
+      <EditorPanel
+        openTabs={tabs}
+        activeTabId={chatOpen ? chatTab.id : 'tab-2'}
+        chatView={chatOpen ? <div>Chat view</div> : null}
+        tabWarning={null}
+        pdfWarning={null}
+        panelSize={50}
+        onCloseTab={() => undefined}
+        onSelectTab={() => undefined}
+        onContentChange={() => undefined}
+      />
+    )
+    const { rerender } = render(renderPanel(false))
+    expect(screen.getByText('Second document')).toBeVisible()
+    const toolbar = await screen.findByRole('toolbar', { name: 'Editor formatting toolbar' })
+
+    rerender(renderPanel(true))
+
+    expect(screen.getByRole('toolbar', { name: 'Editor formatting toolbar' })).toBe(toolbar)
+    expect(toolbar.closest('.editor-view-slot')).toHaveStyle({ width: 'calc(50% - 2.5px)' })
+    expect(screen.getByRole('tablist', { name: 'Right group tabs' })).toHaveTextContent('Chat')
+
+    rerender(renderPanel(false))
+    expect(screen.getByRole('toolbar', { name: 'Editor formatting toolbar' })).toBe(toolbar)
+    expect(toolbar.closest('.editor-view-slot')).not.toHaveStyle({ width: 'calc(50% - 2.5px)' })
+  })
+
+  it('reorders tabs by dragging and restores their order offline', () => {
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+    const fetch = vi.spyOn(globalThis, 'fetch')
+    const panel = <EditorPanel
+      openTabs={[createOpenTab('First document'), createSecondOpenTab('Second document')]}
+      activeTabId="tab-1" tabWarning={null} pdfWarning={null} panelSize={50} persistSplitLayout
+      onCloseTab={() => undefined} onSelectTab={() => undefined} onContentChange={() => undefined} />
+    const view = render(panel)
+    const strip = screen.getByRole('tablist', { name: 'Open tabs' })
+    fireEvent.dragStart(screen.getByRole('tab', { name: 'draft.md' }), { dataTransfer: {} })
+    fireEvent.dragOver(strip)
+    expect(screen.getByRole('tab', { name: 'notes.md' }).closest('.editor-tab')).toHaveClass('is-drop-after')
+    fireEvent.drop(strip)
+    expect(within(strip).getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['notes.md', 'draft.md'])
+    fireEvent.dragStart(screen.getByRole('tab', { name: 'notes.md' }), { dataTransfer: {} })
+    fireEvent.drop(strip)
+    fireEvent.dragStart(screen.getByRole('tab', { name: 'notes.md' }), { dataTransfer: {} })
+    fireEvent.dragOver(screen.getByRole('tab', { name: 'draft.md' }), { clientX: 0 })
+    expect(screen.getByRole('tab', { name: 'draft.md' }).closest('.editor-tab')).toHaveClass('is-drop-before')
+    fireEvent.drop(screen.getByRole('tab', { name: 'draft.md' }), { clientX: 0 })
+    expect(within(screen.getByRole('tablist', { name: 'Open tabs' })).getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['notes.md', 'draft.md'])
+    view.unmount()
+    render(panel)
+    expect(within(screen.getByRole('tablist', { name: 'Open tabs' })).getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['notes.md', 'draft.md'])
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('drops a document at a specific position in the Chat group', () => {
+    const panel = <EditorPanel
+      openTabs={[createOpenTab('First document'), createSecondOpenTab('Second document')]}
+      activeTabId="tab-1" chatView={<div>Chat view</div>} tabWarning={null} pdfWarning={null} panelSize={50} persistSplitLayout
+      onCloseTab={() => undefined} onSelectTab={() => undefined} onContentChange={() => undefined} />
+    const view = render(panel)
+    fireEvent.dragStart(screen.getByRole('tab', { name: 'notes.md' }), { dataTransfer: {} })
+    fireEvent.dragOver(screen.getByRole('tab', { name: 'Chat' }), { clientX: 0 })
+    fireEvent.drop(screen.getByRole('tab', { name: 'Chat' }), { clientX: 0 })
+    expect(within(screen.getByRole('tablist', { name: 'Right group tabs' })).getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['notes.md', 'Chat'])
+    expect(screen.getByRole('tab', { name: 'notes.md' })).toHaveFocus()
+    view.unmount()
+    render(panel)
+    expect(within(screen.getByRole('tablist', { name: 'Right group tabs' })).getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['notes.md', 'Chat'])
+  })
+
+  it('moves a tab left from its keyboard menu and retains focus', async () => {
+    const user = userEvent.setup()
+    render(<EditorPanel
+      openTabs={[createOpenTab('First document'), createSecondOpenTab('Second document')]}
+      activeTabId="tab-1" tabWarning={null} pdfWarning={null} panelSize={50}
+      onCloseTab={() => undefined} onSelectTab={() => undefined} onContentChange={() => undefined} />)
+    fireEvent.keyDown(screen.getByRole('tab', { name: 'notes.md' }), { key: 'F10', shiftKey: true })
+    await user.click(screen.getByRole('menuitem', { name: 'Move left' }))
+    expect(within(screen.getByRole('tablist', { name: 'Open tabs' })).getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['notes.md', 'draft.md'])
+    expect(screen.getByRole('tab', { name: 'notes.md' })).toHaveFocus()
+    fireEvent.keyDown(screen.getByRole('tab', { name: 'notes.md' }), { key: 'F10', shiftKey: true })
+    expect(screen.queryByRole('menuitem', { name: 'Move left' })).not.toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: 'Move right' })).toBeVisible()
+  })
+
+  it('splits two documents using the keyboard tab menu and keeps both visible', async () => {
+    const user = userEvent.setup()
+    render(
+      <EditorPanel
+        openTabs={[createOpenTab('First document'), createSecondOpenTab('Second document')]}
+        activeTabId="tab-1"
+        tabWarning={null}
+        pdfWarning={null}
+        panelSize={50}
+        onCloseTab={() => undefined}
+        onSelectTab={() => undefined}
+        onContentChange={() => undefined}
+      />,
+    )
+
+    fireEvent.keyDown(screen.getByRole('tab', { name: 'notes.md' }), { key: 'F10', shiftKey: true })
+    await user.click(screen.getByRole('menuitem', { name: 'Move to new group' }))
+
+    expect(screen.getAllByRole('tablist')).toHaveLength(2)
+    expect(screen.getAllByRole('toolbar', { name: 'Editor formatting toolbar' })).toHaveLength(2)
+    expect(screen.getByText('First document')).toBeVisible()
+    expect(screen.getByText('Second document')).toBeVisible()
+    expect(screen.getByRole('tab', { name: 'notes.md' })).toHaveFocus()
+    expect(screen.getByRole('separator', { name: 'Resize document groups' })).toHaveAttribute('tabindex', '0')
+
+    await user.keyboard('{Shift>}{F10}{/Shift}')
+    await user.click(screen.getByRole('menuitem', { name: 'Move to other group' }))
+    expect(screen.getAllByRole('tablist')).toHaveLength(1)
+    expect(screen.getByRole('tab', { name: 'notes.md' })).toHaveFocus()
+  })
+
+  it('restores an edge split offline and focuses the moved tab when its group empties', () => {
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+    const fetch = vi.spyOn(globalThis, 'fetch')
+    const panel = (
+      <EditorPanel
+        openTabs={[createOpenTab('First document'), createSecondOpenTab('Second document')]}
+        activeTabId="tab-1"
+        tabWarning={null}
+        pdfWarning={null}
+        panelSize={50}
+        persistSplitLayout
+        onCloseTab={() => undefined}
+        onSelectTab={() => undefined}
+        onContentChange={() => undefined}
+      />
+    )
+    const view = render(panel)
+    const tab = screen.getByRole('tab', { name: 'notes.md' })
+    fireEvent.dragStart(tab, { dataTransfer: {} })
+    expect(screen.getByText('Split right')).toBeVisible()
+    expect(screen.queryByText('Split left')).toBeNull()
+    fireEvent.dragEnd(tab)
+    expect(screen.queryByText('Split left')).toBeNull()
+    expect(screen.getAllByRole('tablist')).toHaveLength(1)
+
+    fireEvent.dragStart(tab, { dataTransfer: {} })
+    fireEvent.drop(screen.getByText('Split right'))
+    view.unmount()
+    render(panel)
+    const left = screen.getByRole('tablist', { name: 'Left group tabs' })
+    expect(within(screen.getByRole('tablist', { name: 'Right group tabs' })).getByRole('tab', { name: 'notes.md' })).toBeVisible()
+    expect(screen.getByText('First document')).toBeVisible()
+    expect(screen.getByText('Second document')).toBeVisible()
+    const notes = screen.getByRole('tab', { name: 'notes.md' })
+    fireEvent.dragStart(notes, { dataTransfer: {} })
+    expect(screen.queryByText('Split right')).toBeNull()
+    fireEvent.drop(screen.getByRole('tablist', { name: 'Right group tabs' }))
+    fireEvent.dragEnd(notes)
+    expect(screen.getAllByRole('tablist')).toHaveLength(2)
+    fireEvent.dragStart(notes, { dataTransfer: {} })
+    fireEvent.drop(left)
+    expect(screen.getAllByRole('tablist')).toHaveLength(1)
+    expect(screen.getByRole('tab', { name: 'notes.md' })).toHaveFocus()
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('restores the real workspace split after switching out of the sample workspace', async () => {
+    const user = userEvent.setup()
+    const realTabs = [createOpenTab('First document'), createSecondOpenTab('Second document')]
+    const sampleTabs = [{ ...createOpenTab('Sample document'), id: 'sample-document' }]
+    const panel = (tabs: OpenTab[], real: boolean) => <EditorPanel
+      openTabs={tabs} activeTabId={tabs[0]?.id ?? null} tabWarning={null} pdfWarning={null} panelSize={50}
+      persistSplitLayout={real} onCloseTab={() => undefined} onSelectTab={() => undefined} onContentChange={() => undefined} />
+    const view = render(panel(realTabs, true))
+    fireEvent.contextMenu(screen.getByRole('tab', { name: 'notes.md' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Move to new group' }))
+    view.rerender(panel(sampleTabs, false))
+    expect(screen.getAllByRole('tablist')).toHaveLength(1)
+    view.rerender(panel(realTabs, true))
+    expect(screen.getAllByRole('tablist')).toHaveLength(2)
+    expect(screen.getByText('First document')).toBeVisible()
+    expect(screen.getByText('Second document')).toBeVisible()
+    localStorage.removeItem('ai-writing-ide:editor-split')
+  })
+
+  it('restores group membership when old document references resolve to new identities', () => {
+    localStorage.setItem('ai-writing-ide:editor-split', JSON.stringify({
+      rightTabIds: ['old-right'], leftActiveTabId: 'old-left', rightActiveTabId: 'old-right', leftWidth: 50,
+    }))
+    const tabs = [{ ...createOpenTab('First document'), id: 'new-left' }, { ...createSecondOpenTab('Second document'), id: 'new-right' }]
+    const panel = (pending: boolean, ids?: Record<string, string>) => <EditorPanel
+      openTabs={pending ? [] : tabs} activeTabId={pending ? null : 'new-left'} tabWarning={null} pdfWarning={null} panelSize={50}
+      persistSplitLayout isInitialWorkspaceRestorePending={pending} restoredDocumentIds={ids}
+      onCloseTab={() => undefined} onSelectTab={() => undefined} onContentChange={() => undefined} />
+    const view = render(panel(true))
+    view.rerender(panel(false, { 'old-left': 'new-left', 'old-right': 'new-right' }))
+    expect(screen.getAllByRole('tablist')).toHaveLength(2)
+    expect(screen.getByText('First document')).toBeVisible()
+    expect(screen.getByText('Second document')).toBeVisible()
+    localStorage.removeItem('ai-writing-ide:editor-split')
+  })
+
+  it('restores tab order when document references resolve to new identities', () => {
+    localStorage.setItem('ai-writing-ide:editor-split', JSON.stringify({
+      tabOrder: ['old-second', 'old-first'], rightTabIds: [], leftWidth: 50,
+    }))
+    const tabs = [{ ...createOpenTab('First document'), id: 'new-first' }, { ...createSecondOpenTab('Second document'), id: 'new-second' }]
+    const panel = (pending: boolean) => <EditorPanel
+      openTabs={pending ? [] : tabs} activeTabId={pending ? null : 'new-first'} tabWarning={null} pdfWarning={null} panelSize={50}
+      persistSplitLayout isInitialWorkspaceRestorePending={pending}
+      restoredDocumentIds={pending ? undefined : { 'old-first': 'new-first', 'old-second': 'new-second' }}
+      onCloseTab={() => undefined} onSelectTab={() => undefined} onContentChange={() => undefined} />
+    const view = render(panel(true))
+    view.rerender(panel(false))
+    expect(within(screen.getByRole('tablist', { name: 'Open tabs' })).getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['notes.md', 'draft.md'])
+  })
+
+  it('opens a closed and reopened document in the remaining left group', async () => {
+    const user = userEvent.setup()
+    const first = createOpenTab('First document')
+    const second = createSecondOpenTab('Second document')
+    const renderPanel = (tabs: OpenTab[]) => (
+      <EditorPanel openTabs={tabs} activeTabId="tab-1" tabWarning={null} pdfWarning={null} panelSize={50}
+        onCloseTab={() => undefined} onSelectTab={() => undefined} onContentChange={() => undefined} />
+    )
+    const view = render(renderPanel([first, second]))
+    fireEvent.contextMenu(screen.getByRole('tab', { name: 'notes.md' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Move to new group' }))
+    view.rerender(renderPanel([first]))
+    view.rerender(renderPanel([first, second]))
+    expect(screen.getAllByRole('tablist')).toHaveLength(1)
+    expect(within(screen.getByRole('tablist', { name: 'Open tabs' })).getByRole('tab', { name: 'notes.md' })).toBeVisible()
+  })
+
+  it('moves focus to a remaining tab when closing the last tab in a group', async () => {
+    const user = userEvent.setup()
+    function Workspace() {
+      const [tabs, setTabs] = useState([createOpenTab('First document'), createSecondOpenTab('Second document')])
+      const [active, setActive] = useState('tab-1')
+      return <EditorPanel openTabs={tabs} activeTabId={active} tabWarning={null} pdfWarning={null} panelSize={50}
+        onCloseTab={(id) => { setTabs((current) => current.filter((tab) => tab.id !== id)); setActive('tab-1') }}
+        onSelectTab={setActive} onContentChange={() => undefined} />
+    }
+    render(<Workspace />)
+    fireEvent.contextMenu(screen.getByRole('tab', { name: 'notes.md' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Move to new group' }))
+    await user.click(screen.getByRole('button', { name: 'Close notes.md' }))
+    expect(screen.getAllByRole('tablist')).toHaveLength(1)
+    expect(screen.getByRole('tab', { name: 'draft.md' })).toHaveFocus()
+  })
+
+  it('retains the edited document view when its tab moves between groups', async () => {
+    const user = userEvent.setup()
+    const onSelect = vi.fn()
+    function Workspace() {
+      const [tabs, setTabs] = useState([createOpenTab('First document'), createSecondOpenTab('Second document')])
+      const [active, setActive] = useState('tab-1')
+      return <EditorPanel openTabs={tabs} activeTabId={active} tabWarning={null} pdfWarning={null} panelSize={50}
+        onCloseTab={() => undefined} onSelectTab={(id) => { onSelect(id); setActive(id) }}
+        onContentChange={(id, content) => setTabs((current) => current.map((tab) => tab.id === id ? { ...tab, content, isDirty: true } : tab))} />
+    }
+    render(<Workspace />)
+    const editor = screen.getByRole('textbox', { name: /editor for draft\.md/i })
+    await user.click(editor)
+    await user.type(editor, ' changed')
+    expect(screen.getByRole('tab', { name: 'draft.md' }).closest('.editor-tab')).toHaveTextContent('draft.md')
+    fireEvent.contextMenu(screen.getByRole('tab', { name: 'draft.md' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Move to new group' }))
+    expect(screen.getByRole('textbox', { name: /editor for draft\.md/i })).toBe(editor)
+    expect(editor).toHaveTextContent('changed')
+    fireEvent.pointerDown(screen.getByRole('textbox', { name: /editor for notes\.md/i }))
+    expect(onSelect).toHaveBeenLastCalledWith('tab-2')
+  })
+
+  it('opens a tab context menu without hiding the active document', () => {
     const onSelectTab = vi.fn()
 
     render(
@@ -3473,7 +3748,7 @@ describe('EditorPanel tab state', () => {
       clientY: 72,
     })
 
-    expect(onSelectTab).toHaveBeenCalledWith('tab-2')
+    expect(onSelectTab).not.toHaveBeenCalled()
     expect(screen.getByRole('menu', { name: 'Editor tab actions' })).toHaveStyle({
       left: '48px',
       top: '72px',
@@ -3517,7 +3792,7 @@ describe('EditorPanel tab state', () => {
     const menu = screen.getByRole('menu', { name: 'Editor tab actions' })
     expect(menu).toHaveStyle({ left: '96px', top: '44px' })
     expect(screen.getByRole('menuitem', { name: 'Close' })).toHaveFocus()
-    expect(onSelectTab).toHaveBeenCalledWith('tab-2')
+    expect(onSelectTab).not.toHaveBeenCalled()
 
     fireEvent.keyDown(menu, { key: 'Escape' })
     expect(screen.queryByRole('menu', { name: 'Editor tab actions' })).not.toBeInTheDocument()

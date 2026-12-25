@@ -153,12 +153,10 @@ describe('useIdeChatRuntime background threads', () => {
           isThreadLoading={Boolean(threadId && assistantState.isThreadLoading)}
           warning={null}
           staleSuggestionMessageIds={[]}
-          panelSize={25}
           composerFocusToken={0}
           modelOptions={[]}
           selectedModelId="test-model"
           onSelectModel={() => undefined}
-          onToggleCollapse={() => undefined}
           onOpenOverview={() => setThreadId(undefined)}
           onFocusComposer={() => undefined}
           immediateSelection={selection}
@@ -475,12 +473,10 @@ describe('useIdeChatRuntime background threads', () => {
             unavailableMessage={unavailableMessage}
             warning={null}
             staleSuggestionMessageIds={[]}
-            panelSize={25}
             composerFocusToken={0}
             modelOptions={[]}
             selectedModelId="test-model"
             onSelectModel={() => undefined}
-            onToggleCollapse={() => undefined}
             onOpenSettings={() => undefined}
             onOpenOverview={() => undefined}
             onFocusComposer={() => undefined}

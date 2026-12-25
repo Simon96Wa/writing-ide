@@ -57,13 +57,10 @@ type ChatPanelProps = {
   isThreadLoading?: boolean
   warning: string | null
   staleSuggestionMessageIds: string[]
-  panelSize: number
   composerFocusToken: number
   modelOptions: readonly ChatModelOption[]
   selectedModelId: string
-  isCollapseDisabled?: boolean
   onSelectModel: (modelId: string) => void
-  onToggleCollapse: () => void
   onOpenSettings?: () => void
   onOpenOverview: () => void
   onFocusComposer: () => void
@@ -154,32 +151,6 @@ const SectionChevronIcon = ({ expanded }: { expanded: boolean }) => (
   </span>
 )
 
-const SidePanelCollapseIcon = () => (
-  <ChatChromeIcon>
-    <path
-      d="M4.75 4.75h10.5a1 1 0 0 1 1 1v8.5a1 1 0 0 1-1 1H4.75a1 1 0 0 1-1-1v-8.5a1 1 0 0 1 1-1Z"
-      fill="none"
-      stroke="currentColor"
-      strokeLinejoin="round"
-      strokeWidth="1.35"
-    />
-    <path
-      d="M12.25 4.75v10.5"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.35"
-    />
-    <path
-      d="m9.5 10-2-2m2 2-2 2"
-      fill="none"
-      stroke="currentColor"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      strokeWidth="1.5"
-    />
-  </ChatChromeIcon>
-)
-
 const SendIcon = () => (
   <ChatChromeIcon>
     <path
@@ -208,27 +179,6 @@ const StopIcon = () => (
   >
     <path d="M0 2a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H2a2 2 0 0 1-2-2z" />
   </svg>
-)
-
-const ChatPanelChromeActions = ({
-  isCollapseDisabled = false,
-  onToggleCollapse,
-}: {
-  isCollapseDisabled?: boolean
-  onToggleCollapse: () => void
-}) => (
-  <div className="chat-panel-chrome-actions" data-testid="chat-panel-chrome-actions">
-    <button
-      type="button"
-      className="action-button action-button--icon action-button--chrome"
-      aria-label="Collapse Chat Panel"
-      data-tooltip="Collapse Chat Panel"
-      disabled={isCollapseDisabled}
-      onClick={onToggleCollapse}
-    >
-      <SidePanelCollapseIcon />
-    </button>
-  </div>
 )
 
 const TrashIcon = () => (
@@ -1609,13 +1559,10 @@ export function ChatPanel({
   isThreadLoading = false,
   warning,
   staleSuggestionMessageIds,
-  panelSize,
   composerFocusToken,
   modelOptions,
   selectedModelId,
-  isCollapseDisabled = false,
   onSelectModel,
-  onToggleCollapse,
   onOpenSettings,
   onOpenOverview,
   onFocusComposer,
@@ -1771,7 +1718,6 @@ export function ChatPanel({
     <section
       className="panel panel--chat"
       data-testid="panel-chat"
-      data-panel-size={panelSize}
       onKeyDown={(event) => {
         if (!(event.target instanceof HTMLTextAreaElement)) return
         const key = event.key.toLowerCase()
@@ -1782,13 +1728,6 @@ export function ChatPanel({
         }
       }}
     >
-      <div className="panel-header panel-header--chat">
-        <span className="chat-header-label">Chat</span>
-        <ChatPanelChromeActions
-          isCollapseDisabled={isCollapseDisabled}
-          onToggleCollapse={onToggleCollapse}
-        />
-      </div>
       {mode === 'thread' ? (
         <ChatDetailHeader
           onOpenOverview={onOpenOverview}

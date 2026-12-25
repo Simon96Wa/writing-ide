@@ -3,7 +3,7 @@ import { webcrypto } from 'node:crypto'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from '../App'
-import { ACTIVE_TAB_KEY, LAYOUT_STORAGE_KEY, OPEN_TABS_KEY } from '../types/layout'
+import { ACTIVE_TAB_KEY, EDITOR_SPLIT_KEY, LAYOUT_STORAGE_KEY, OPEN_TABS_KEY } from '../types/layout'
 import type { FileNode, TreeNode } from '../types/file-system'
 import type { WorkspaceFileAccess, WorkspaceSnapshot } from '../utils/file-access'
 import type { OfflineAppOrchestrator, OfflineAppState } from '../pwa/offline-app'
@@ -27,6 +27,7 @@ const {
   runtimeOptions,
   runtimeStateChange,
   extractPdfTextMock,
+  renderRealEditor,
 } = vi.hoisted(() => ({
   explorerPanelMock: vi.fn(),
   editorPanelMock: vi.fn(),
@@ -35,6 +36,7 @@ const {
   runtimeOptions: { current: null as any },
   runtimeStateChange: { current: null as any },
   extractPdfTextMock: vi.fn(async () => ({ text: 'First local PDF fixture page.\n\nSecond local PDF fixture page.\n\nThird local PDF fixture page.' })),
+  renderRealEditor: { current: false },
 }))
 
 vi.mock('../utils/pdf-text', () => ({ extractPdfText: extractPdfTextMock }))
@@ -70,7 +72,9 @@ vi.mock('../components/ExplorerPanel', () => ({
   },
 }))
 
-vi.mock('../components/EditorPanel', () => ({
+vi.mock('../components/EditorPanel', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../components/EditorPanel')>()
+  return {
   EditorConfirmDialog: (props: any) => {
     return (
       <button type="button" onClick={props.actions[0]?.onClick}>
@@ -79,10 +83,12 @@ vi.mock('../components/EditorPanel', () => ({
     )
   },
   EditorPanel: (props: any) => {
+    if (renderRealEditor.current) return <actual.EditorPanel {...props} />
     editorPanelMock(props)
     const activeTab = props.openTabs.find((tab: { id: string }) => tab.id === props.activeTabId)
     return (
       <section data-testid="panel-editor" aria-busy={props.isInitialWorkspaceRestorePending}>
+        {props.chatView}
         <output aria-label="Editor active document">{activeTab?.name ?? 'none'}</output>
         <output aria-label="Assistant availability">
           {props.isAssistantAvailable ? 'available' : 'unavailable'}
@@ -117,7 +123,8 @@ vi.mock('../components/EditorPanel', () => ({
       </section>
     )
   },
-}))
+  }
+})
 
 vi.mock('../components/ChatPanel', () => ({
   ChatPanel: (props: any) => {
@@ -147,7 +154,7 @@ vi.mock('../assistant-ui/chat-runtime', async (importOriginal) => ({
     return {
       messages: runtimeMessages.current,
       reloadThreadList: vi.fn(async () => undefined),
-      runtimeHost: {},
+      runtimeHost: { getClient: () => ({ composer: { getState: () => ({ text: '', attachments: [] }), reset: vi.fn() } }) },
     }
   },
 }))
@@ -235,6 +242,7 @@ describe('App composition seam', () => {
     runtimeMessages.current = []
     runtimeOptions.current = null
     runtimeStateChange.current = null
+    renderRealEditor.current = false
     setViewportWidth(1280)
     vi.spyOn(window.navigator, 'userAgent', 'get').mockReturnValue(
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/136.0.0.0 Safari/537.36',
@@ -246,6 +254,86 @@ describe('App composition seam', () => {
     vi.unstubAllGlobals()
     assistantSettingsStore.reset()
     suggestionStore.reset()
+  })
+
+  it('toggles the Chat from the menu and restores its default group', async () => {
+    renderRealEditor.current = true
+    const { workspaceFileAccess } = createWorkspaceAccess()
+    localStorage.setItem(OPEN_TABS_KEY, JSON.stringify([{ id: 'project/draft.md', name: 'draft.md', isPinned: true }]))
+    const user = userEvent.setup()
+    const view = render(<App workspaceFileAccess={workspaceFileAccess} />)
+    const chat = await screen.findByRole('tab', { name: 'Chat' })
+    await waitFor(() => expect(chat.closest('[role="tablist"]')).toHaveAccessibleName('Right group tabs'))
+    fireEvent.contextMenu(chat)
+    await user.click(screen.getByRole('menuitem', { name: 'Move to other group' }))
+    await user.click(screen.getByRole('tab', { name: 'draft.md' }))
+    await user.click(screen.getByRole('button', { name: 'Chat' }))
+    expect(screen.queryByRole('tab', { name: 'Chat' })).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Chat' }))
+    expect(screen.getByRole('tab', { name: 'Chat' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tablist', { name: 'Right group tabs' })).toBeVisible()
+    view.unmount()
+    render(<App workspaceFileAccess={workspaceFileAccess} />)
+    await screen.findByRole('tab', { name: 'draft.md' })
+    expect(screen.getByRole('tablist', { name: 'Right group tabs' })).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Close Chat' }))
+    expect(screen.queryByRole('tab', { name: 'Chat' })).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Chat' }))
+    expect(screen.getByRole('tab', { name: 'Chat' }).closest('[role="tablist"]')).toHaveAccessibleName('Right group tabs')
+  })
+
+  it('selects the previous tab in display order when closing Chat and documents in a split', async () => {
+    renderRealEditor.current = true
+    const { workspaceFileAccess } = createWorkspaceAccess()
+    const ids = ['draft', 'notes', 'outline'].map((name) => `project/${name}.md`)
+    localStorage.setItem(OPEN_TABS_KEY, JSON.stringify(ids.map((id) => ({ id, name: id.slice(8), isPinned: true }))))
+    localStorage.setItem(EDITOR_SPLIT_KEY, JSON.stringify({
+      chatOpen: true,
+      tabOrder: [ids[0], ids[2], ids[1], 'writingi:chat'],
+      rightTabIds: [ids[1], ids[2], 'writingi:chat'],
+    }))
+    const user = userEvent.setup()
+    render(<App workspaceFileAccess={workspaceFileAccess} />)
+    await screen.findByRole('tab', { name: 'outline.md' })
+    await user.click(screen.getByRole('tab', { name: 'Chat' }))
+    await user.click(screen.getByRole('button', { name: 'Close Chat' }))
+    expect(screen.getByRole('tab', { name: 'notes.md' })).toHaveAttribute('aria-selected', 'true')
+    await user.click(screen.getByRole('button', { name: 'Close notes.md' }))
+    expect(screen.getByRole('tab', { name: 'outline.md' })).toHaveAttribute('aria-selected', 'true')
+    await user.click(screen.getByRole('button', { name: 'Close outline.md' }))
+    expect(screen.getByRole('tab', { name: 'draft.md' })).toHaveAttribute('aria-selected', 'true')
+  })
+
+  it('restores valid documents in both groups while offline when another document is unavailable', async () => {
+    renderRealEditor.current = true
+    const { workspaceFileAccess } = createWorkspaceAccess()
+    workspaceFileAccess.readFile = vi.fn(async (id: string) => {
+      if (id === 'project/missing.md') throw new Error('Unavailable')
+      return id === 'project/notes.md' ? 'Second document' : 'First document'
+    })
+    localStorage.setItem(OPEN_TABS_KEY, JSON.stringify([
+      { id: 'project/draft.md', name: 'draft.md', isPinned: true },
+      { id: 'project/notes.md', name: 'notes.md', isPinned: true },
+      { id: 'project/missing.md', name: 'missing.md', isPinned: true },
+    ]))
+    localStorage.setItem(ACTIVE_TAB_KEY, 'project/draft.md')
+    localStorage.setItem(EDITOR_SPLIT_KEY, JSON.stringify({
+      rightTabIds: ['project/notes.md', 'project/missing.md'],
+      leftActiveTabId: 'project/draft.md', rightActiveTabId: 'project/notes.md', leftWidth: 50,
+    }))
+    const connectivityCapabilities = createConnectivityCapabilities({
+      browserOnline: false, serverReachable: false, isOffline: true, isAvailable: false,
+      unavailableMessage: 'You are offline.', showReconnectedNotice: false,
+    })
+
+    render(<App workspaceFileAccess={workspaceFileAccess} connectivityCapabilities={connectivityCapabilities} />)
+
+    expect(await screen.findByText('First document')).toBeVisible()
+    expect(screen.getByText('Second document')).toBeVisible()
+    expect(screen.getByRole('tablist', { name: 'Left group tabs' })).toBeVisible()
+    expect(screen.getByRole('tablist', { name: 'Right group tabs' })).toBeVisible()
+    expect(screen.queryByRole('tab', { name: 'missing.md' })).not.toBeInTheDocument()
+    expect(screen.getByLabelText('Chat availability')).toHaveTextContent('You are offline.')
   })
 
   it('only enables saved editor AI features while the API key is unlocked', async () => {
@@ -808,6 +896,7 @@ describe('App composition seam', () => {
 
     const frozenAttachment = chatPanelMock.mock.lastCall?.[0].pendingAttachments[0]
     expect(explorerPanelMock.mock.lastCall?.[0].checkedFiles).toEqual(new Set(['project/draft.md']))
+    act(() => editorPanelMock.mock.lastCall?.[0].onSelectTab('project/draft.md'))
     await user.click(screen.getByRole('button', { name: 'Edit active document' }))
     expect(chatPanelMock.mock.lastCall?.[0].pendingAttachments[0]).toEqual(frozenAttachment)
 
@@ -824,7 +913,7 @@ describe('App composition seam', () => {
     const { workspaceFileAccess } = createWorkspaceAccess()
     render(<App workspaceFileAccess={workspaceFileAccess} />)
     await waitFor(() => expect(chatPanelMock.mock.lastCall?.[0].onAddChatSelection).toBeTypeOf('function'))
-    const focusToken = chatPanelMock.mock.lastCall?.[0].composerFocusToken
+    const focusToken = chatPanelMock.mock.lastCall?.[0].composerFocusToken ?? 0
     act(() => chatPanelMock.mock.lastCall?.[0].onAddChatSelection('Exact chat passage'))
     const props = chatPanelMock.mock.lastCall?.[0]
     expect(props.pendingAttachments).toEqual([expect.objectContaining({
@@ -849,8 +938,8 @@ describe('App composition seam', () => {
     render(<App workspaceFileAccess={workspaceFileAccess} />)
 
     await waitFor(() => expect(screen.getByLabelText('Editor active document')).toHaveTextContent('draft.md'))
-    expect(screen.getByRole('button', { name: 'Expand Chat Panel' })).toBeInTheDocument()
-    const focusToken = chatPanelMock.mock.lastCall?.[0].composerFocusToken
+    expect(screen.queryByTestId('panel-chat')).toBeNull()
+    const focusToken = chatPanelMock.mock.lastCall?.[0].composerFocusToken ?? 0
 
     act(() => editorPanelMock.mock.lastCall?.[0].onAddSelectionToChat({
       documentId: 'project/draft.md',
@@ -872,12 +961,13 @@ describe('App composition seam', () => {
         text: 'Exact selected sentence.',
       },
     }]))
-    expect(screen.queryByRole('button', { name: 'Expand Chat Panel' })).not.toBeInTheDocument()
+    expect(screen.getByTestId('panel-chat')).toBeInTheDocument()
     expect(chatPanelMock.mock.lastCall?.[0].composerFocusToken).toBe(focusToken + 1)
 
     const frozenAttachment = chatPanelMock.mock.lastCall?.[0].pendingAttachments[0]
     act(() => chatPanelMock.mock.lastCall?.[0].onStartNewThread())
     await waitFor(() => expect(chatPanelMock.mock.lastCall?.[0].pendingAttachments).toHaveLength(2))
+    act(() => editorPanelMock.mock.lastCall?.[0].onSelectTab('project/draft.md'))
     await user.click(screen.getByRole('button', { name: 'Edit active document' }))
     expect(chatPanelMock.mock.lastCall?.[0].pendingAttachments[0]).toEqual(frozenAttachment)
 
@@ -1179,7 +1269,7 @@ describe('App composition seam', () => {
     render(<App workspaceFileAccess={workspaceFileAccess} connectivityCapabilities={connectivityCapabilities} />)
     await user.click(await screen.findByRole('button', { name: 'Open restored document' }))
     await waitFor(() => expect(screen.getByLabelText('Editor active document')).toHaveTextContent('research.pdf'))
-    const focusToken = chatPanelMock.mock.lastCall?.[0].composerFocusToken
+    const focusToken = chatPanelMock.mock.lastCall?.[0].composerFocusToken ?? 0
 
     act(() => editorPanelMock.mock.lastCall?.[0].onAddPdfSelectionToChat({
       documentId: 'project/research.pdf',
@@ -1201,7 +1291,7 @@ describe('App composition seam', () => {
         text: 'Exact local PDF selection.',
       },
     }]))
-    expect(screen.queryByRole('button', { name: 'Expand Chat Panel' })).not.toBeInTheDocument()
+    expect(screen.getByTestId('panel-chat')).toBeInTheDocument()
     expect(chatPanelMock.mock.lastCall?.[0].composerFocusToken).toBe(focusToken + 1)
     expect(chatPanelMock.mock.lastCall?.[0].unavailableMessage).toContain('Local work remains available')
     expect(editorPanelMock.mock.lastCall?.[0].openTabs[0]).toMatchObject({ isDirty: false })
@@ -1700,7 +1790,7 @@ describe('App composition seam', () => {
     const workspace = screen.getByRole('main')
     expect(workspace).toHaveAttribute('data-responsive-mode', 'single-panel')
     expect(workspace).toHaveAttribute('data-responsive-active-panel', 'editor')
-    expect(screen.getByRole('button', { name: 'Chat' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Chat' })).toBeEnabled()
 
     await user.click(screen.getByRole('button', { name: 'Explorer' }))
 

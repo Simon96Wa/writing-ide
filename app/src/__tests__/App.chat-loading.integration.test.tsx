@@ -18,7 +18,8 @@ vi.mock('react-resizable-panels', () => ({
   Separator: () => null,
   usePanelRef: () => ({ current: null }),
 }))
-vi.mock('../components/EditorPanel', () => ({ EditorPanel: () => null }))
+vi.mock('../components/EditorPanel', () => ({ EditorPanel: ({ chatView, onCloseChat }: { chatView: ReactNode; onCloseChat: () => void }) =>
+  chatView && <><button onClick={onCloseChat}>Close Chat</button>{chatView}</> }))
 vi.mock('../components/ExplorerPanel', () => ({
   ExplorerPanel: () => null,
   getExplorerItemTooltipPath: (itemId: string) => itemId,
@@ -88,9 +89,10 @@ describe('App chat loading with the real assistant-ui provider', () => {
     expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes('/api/chat'))).toBe(false)
   })
 
-  it('creates a provider-owned thread through New and initializes it with the first Composer send', async () => {
+  it('guards a draft and completes a provider-owned stream after closing and reopening Chat', async () => {
     await assistantSettingsStore.saveApiKey('test-key', 'test unlock password')
     assistantSettingsStore.replaceSettings({ apiKey: '', modelId: 'gemini-3.1-flash' })
+    let complete!: () => void
     const encoder = new TextEncoder()
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       if (!String(input).includes('/api/chat')) return new Response(null, { status: 503 })
@@ -98,10 +100,12 @@ describe('App chat loading with the real assistant-ui provider', () => {
         start(controller) {
           controller.enqueue(encoder.encode('data: {"type":"start","messageId":"assistant-first"}\n\n'))
           controller.enqueue(encoder.encode('data: {"type":"text-start","id":"text-first"}\n\n'))
-          controller.enqueue(encoder.encode('data: {"type":"text-delta","id":"text-first","delta":"Ready."}\n\n'))
-          controller.enqueue(encoder.encode('data: {"type":"text-end","id":"text-first"}\n\n'))
-          controller.enqueue(encoder.encode('data: {"type":"finish","finishReason":"stop"}\n\n'))
-          controller.close()
+          complete = () => {
+            controller.enqueue(encoder.encode('data: {"type":"text-delta","id":"text-first","delta":"Ready."}\n\n'))
+            controller.enqueue(encoder.encode('data: {"type":"text-end","id":"text-first"}\n\n'))
+            controller.enqueue(encoder.encode('data: {"type":"finish","finishReason":"stop"}\n\n'))
+            controller.close()
+          }
         },
       }), { headers: { 'content-type': 'text/event-stream' } })
     })
@@ -147,10 +151,24 @@ describe('App chat loading with the real assistant-ui provider', () => {
     const input = document.querySelector<HTMLTextAreaElement>('#chat-input')
     expect(input).not.toBeNull()
     await user.type(input!, 'Start a provider-owned chat.')
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    await user.click(screen.getByText('Close Chat'))
+    expect(confirm).toHaveBeenCalledOnce()
+    expect(input).toHaveValue('Start a provider-owned chat.')
     const send = document.querySelector<HTMLButtonElement>('button[aria-label="Send"]')
     expect(send).not.toBeNull()
     await user.click(send!)
 
+    await waitFor(() => expect(complete).toBeDefined())
+    await user.click(screen.getByText('Close Chat'))
+    expect(document.querySelector('#chat-input')).toBeNull()
+    expect(confirm).toHaveBeenCalledOnce()
+    await user.click(screen.getByRole('button', { name: 'Chat', hidden: true }))
+    await screen.findByTestId('chat-thread-overview')
+    await waitFor(() => expect(document.querySelector('.chat-thread-tile-main')).toBeTruthy())
+    await user.click(document.querySelector<HTMLButtonElement>('.chat-thread-tile-main')!)
+    complete()
+    expect(await screen.findByText('Ready.')).toBeInTheDocument()
     expect(await screen.findByLabelText('Attached source draft.md')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Remove draft.md attachment' })).not.toBeInTheDocument()
 
@@ -163,7 +181,7 @@ describe('App chat loading with the real assistant-ui provider', () => {
       expect(JSON.stringify(messages)).toContain('data-writingi-attachment')
       expect(fetchMock.mock.calls.filter(([url]) => String(url).includes('/api/chat'))).toHaveLength(1)
     })
-  })
+  }, 20000)
 
   // This composition risk spans asynchronous Settings hydration, the real dialog,
   // catalog discovery, and the provider's send gate; store tests cannot observe it.

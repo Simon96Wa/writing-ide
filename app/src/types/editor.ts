@@ -8,3 +8,5 @@ export type OpenTab = {
   kind?: 'text' | 'pdf' | 'prompt-builder'
   pdfFile?: File
 }
+
+export const chatTab: OpenTab = { id: 'writingi:chat', name: 'Chat', content: '', isDirty: false, isPinned: true }

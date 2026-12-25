@@ -42,6 +42,9 @@ const appShellServiceWorker = (): Plugin => ({
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [react(), appShellServiceWorker()],
+  // Local PDF.js patches can change without a lockfile change. Serve the
+  // installed ESM directly so split readers always use the patched viewer.
+  optimizeDeps: { exclude: ['pdfjs-dist'] },
   server: {
     fs: {
       allow: [path.resolve(configDir, '..')],

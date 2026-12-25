@@ -1339,6 +1339,30 @@ describe('PdfViewerTab', () => {
     expect(updateParams).toHaveBeenNthCalledWith(2, 22, 5)
   })
 
+  it('keeps both split readers in Highlight mode with their own colors until Escape in the focused reader', async () => {
+    const user = userEvent.setup()
+    render(<>
+      <PdfViewerTab tab={tab('left.pdf')} isActive />
+      <PdfViewerTab tab={tab('right.pdf')} isActive />
+    </>)
+    const left = await screen.findByLabelText('PDF reader for left.pdf')
+    const right = await screen.findByLabelText('PDF reader for right.pdf')
+    const [leftTool, rightTool] = await screen.findAllByRole('button', { name: 'Highlight' })
+    await user.click(leftTool)
+    await user.click(screen.getAllByRole('button', { name: 'Choose highlight color' })[1])
+    await user.click(screen.getByRole('menuitemradio', { name: 'Blue highlight' }))
+
+    updateParams.mockClear()
+    fireEvent.pointerDown(left)
+    expect(updateParams).toHaveBeenLastCalledWith(31, '#FFFF98')
+    fireEvent.pointerDown(right)
+    expect(updateParams).toHaveBeenLastCalledWith(31, '#80EBFF')
+    right.focus()
+    await user.keyboard('{Escape}')
+    expect(leftTool).toHaveAttribute('aria-pressed', 'true')
+    expect(rightTool).toHaveAttribute('aria-pressed', 'false')
+  })
+
   it('activates the selected Highlight palette color in PDF.js and retains the tool for repeated selections', async () => {
     const onPdfMutation = vi.fn()
     const user = userEvent.setup()
