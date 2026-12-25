@@ -36,7 +36,7 @@ On a window too narrow for two usable side-by-side content groups, temporarily s
 ## Blocked by
 
 - [#307 Open Documents in two tab groups](../../review/307-open-documents-in-two-tab-groups.md)
-- [#309 Open Chat as a workspace tab](309-open-chat-as-a-workspace-tab.md)
+- [#309 Open Chat as a workspace tab](../../review/309-open-chat-as-a-workspace-tab.md)
 
 ## Labels
 

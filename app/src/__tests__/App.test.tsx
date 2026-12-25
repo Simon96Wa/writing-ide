@@ -88,6 +88,7 @@ vi.mock('../components/EditorPanel', async (importOriginal) => {
     const activeTab = props.openTabs.find((tab: { id: string }) => tab.id === props.activeTabId)
     return (
       <section data-testid="panel-editor" aria-busy={props.isInitialWorkspaceRestorePending}>
+        {props.chatView}
         <output aria-label="Editor active document">{activeTab?.name ?? 'none'}</output>
         <output aria-label="Assistant availability">
           {props.isAssistantAvailable ? 'available' : 'unavailable'}
@@ -153,7 +154,7 @@ vi.mock('../assistant-ui/chat-runtime', async (importOriginal) => ({
     return {
       messages: runtimeMessages.current,
       reloadThreadList: vi.fn(async () => undefined),
-      runtimeHost: {},
+      runtimeHost: { getClient: () => ({ composer: { getState: () => ({ text: '', attachments: [] }), reset: vi.fn() } }) },
     }
   },
 }))
@@ -253,6 +254,31 @@ describe('App composition seam', () => {
     vi.unstubAllGlobals()
     assistantSettingsStore.reset()
     suggestionStore.reset()
+  })
+
+  it('moves one Chat tab and activates it in place from either entry point', async () => {
+    renderRealEditor.current = true
+    const { workspaceFileAccess } = createWorkspaceAccess()
+    localStorage.setItem(OPEN_TABS_KEY, JSON.stringify([{ id: 'project/draft.md', name: 'draft.md', isPinned: true }]))
+    const user = userEvent.setup()
+    const view = render(<App workspaceFileAccess={workspaceFileAccess} />)
+    const chat = await screen.findByRole('tab', { name: 'Chat' })
+    await waitFor(() => expect(chat.closest('[role="tablist"]')).toHaveAccessibleName('Right group tabs'))
+    fireEvent.contextMenu(chat)
+    await user.click(screen.getByRole('menuitem', { name: 'Move to other group' }))
+    await user.click(screen.getByRole('tab', { name: 'draft.md' }))
+    await user.click(screen.getByRole('button', { name: 'Chat' }))
+    await user.click(screen.getByRole('button', { name: 'Open Chat' }))
+    expect(screen.getByRole('tab', { name: 'Chat' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tablist', { name: 'Open tabs' })).toBeVisible()
+    view.unmount()
+    render(<App workspaceFileAccess={workspaceFileAccess} />)
+    await screen.findByRole('tab', { name: 'draft.md' })
+    expect(screen.getByRole('tablist', { name: 'Open tabs' })).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Close Chat' }))
+    expect(screen.queryByRole('tab', { name: 'Chat' })).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Open Chat' }))
+    expect(screen.getByRole('tab', { name: 'Chat' }).closest('[role="tablist"]')).toHaveAccessibleName('Right group tabs')
   })
 
   it('restores valid documents in both groups while offline when another document is unavailable', async () => {
@@ -847,6 +873,7 @@ describe('App composition seam', () => {
 
     const frozenAttachment = chatPanelMock.mock.lastCall?.[0].pendingAttachments[0]
     expect(explorerPanelMock.mock.lastCall?.[0].checkedFiles).toEqual(new Set(['project/draft.md']))
+    act(() => editorPanelMock.mock.lastCall?.[0].onSelectTab('project/draft.md'))
     await user.click(screen.getByRole('button', { name: 'Edit active document' }))
     expect(chatPanelMock.mock.lastCall?.[0].pendingAttachments[0]).toEqual(frozenAttachment)
 
@@ -863,7 +890,7 @@ describe('App composition seam', () => {
     const { workspaceFileAccess } = createWorkspaceAccess()
     render(<App workspaceFileAccess={workspaceFileAccess} />)
     await waitFor(() => expect(chatPanelMock.mock.lastCall?.[0].onAddChatSelection).toBeTypeOf('function'))
-    const focusToken = chatPanelMock.mock.lastCall?.[0].composerFocusToken
+    const focusToken = chatPanelMock.mock.lastCall?.[0].composerFocusToken ?? 0
     act(() => chatPanelMock.mock.lastCall?.[0].onAddChatSelection('Exact chat passage'))
     const props = chatPanelMock.mock.lastCall?.[0]
     expect(props.pendingAttachments).toEqual([expect.objectContaining({
@@ -888,8 +915,8 @@ describe('App composition seam', () => {
     render(<App workspaceFileAccess={workspaceFileAccess} />)
 
     await waitFor(() => expect(screen.getByLabelText('Editor active document')).toHaveTextContent('draft.md'))
-    expect(screen.getByRole('button', { name: 'Expand Chat Panel' })).toBeInTheDocument()
-    const focusToken = chatPanelMock.mock.lastCall?.[0].composerFocusToken
+    expect(screen.queryByTestId('panel-chat')).toBeNull()
+    const focusToken = chatPanelMock.mock.lastCall?.[0].composerFocusToken ?? 0
 
     act(() => editorPanelMock.mock.lastCall?.[0].onAddSelectionToChat({
       documentId: 'project/draft.md',
@@ -911,12 +938,13 @@ describe('App composition seam', () => {
         text: 'Exact selected sentence.',
       },
     }]))
-    expect(screen.queryByRole('button', { name: 'Expand Chat Panel' })).not.toBeInTheDocument()
+    expect(screen.getByTestId('panel-chat')).toBeInTheDocument()
     expect(chatPanelMock.mock.lastCall?.[0].composerFocusToken).toBe(focusToken + 1)
 
     const frozenAttachment = chatPanelMock.mock.lastCall?.[0].pendingAttachments[0]
     act(() => chatPanelMock.mock.lastCall?.[0].onStartNewThread())
     await waitFor(() => expect(chatPanelMock.mock.lastCall?.[0].pendingAttachments).toHaveLength(2))
+    act(() => editorPanelMock.mock.lastCall?.[0].onSelectTab('project/draft.md'))
     await user.click(screen.getByRole('button', { name: 'Edit active document' }))
     expect(chatPanelMock.mock.lastCall?.[0].pendingAttachments[0]).toEqual(frozenAttachment)
 
@@ -1218,7 +1246,7 @@ describe('App composition seam', () => {
     render(<App workspaceFileAccess={workspaceFileAccess} connectivityCapabilities={connectivityCapabilities} />)
     await user.click(await screen.findByRole('button', { name: 'Open restored document' }))
     await waitFor(() => expect(screen.getByLabelText('Editor active document')).toHaveTextContent('research.pdf'))
-    const focusToken = chatPanelMock.mock.lastCall?.[0].composerFocusToken
+    const focusToken = chatPanelMock.mock.lastCall?.[0].composerFocusToken ?? 0
 
     act(() => editorPanelMock.mock.lastCall?.[0].onAddPdfSelectionToChat({
       documentId: 'project/research.pdf',
@@ -1240,7 +1268,7 @@ describe('App composition seam', () => {
         text: 'Exact local PDF selection.',
       },
     }]))
-    expect(screen.queryByRole('button', { name: 'Expand Chat Panel' })).not.toBeInTheDocument()
+    expect(screen.getByTestId('panel-chat')).toBeInTheDocument()
     expect(chatPanelMock.mock.lastCall?.[0].composerFocusToken).toBe(focusToken + 1)
     expect(chatPanelMock.mock.lastCall?.[0].unavailableMessage).toContain('Local work remains available')
     expect(editorPanelMock.mock.lastCall?.[0].openTabs[0]).toMatchObject({ isDirty: false })
@@ -1739,7 +1767,7 @@ describe('App composition seam', () => {
     const workspace = screen.getByRole('main')
     expect(workspace).toHaveAttribute('data-responsive-mode', 'single-panel')
     expect(workspace).toHaveAttribute('data-responsive-active-panel', 'editor')
-    expect(screen.getByRole('button', { name: 'Chat' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Chat' })).toBeEnabled()
 
     await user.click(screen.getByRole('button', { name: 'Explorer' }))
 

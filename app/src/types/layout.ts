@@ -18,6 +18,7 @@ export const ACTIVE_TAB_KEY = 'ai-writing-ide:active-tab'
 export const EDITOR_SPLIT_KEY = 'ai-writing-ide:editor-split'
 
 export type EditorSplitLayout = {
+  chatOpen?: boolean
   rightTabIds: string[]
   leftActiveTabId: string | null
   rightActiveTabId: string | null
@@ -29,6 +30,7 @@ export const loadEditorSplit = (): EditorSplitLayout => {
   try {
     const stored: Partial<EditorSplitLayout> = JSON.parse(localStorage.getItem(EDITOR_SPLIT_KEY) ?? 'null') ?? {}
     return {
+      chatOpen: typeof stored.chatOpen === 'boolean' ? stored.chatOpen : undefined,
       rightTabIds: Array.isArray(stored.rightTabIds) ? stored.rightTabIds.filter((id): id is string => typeof id === 'string') : [],
       leftActiveTabId: typeof stored.leftActiveTabId === 'string' ? stored.leftActiveTabId : null,
       rightActiveTabId: typeof stored.rightActiveTabId === 'string' ? stored.rightActiveTabId : null,

@@ -103,7 +103,6 @@ const renderChatPanel = ({
   warning = null,
   missingApiKeyMessage = null,
   unavailableMessage = null,
-  onToggleCollapse = vi.fn(),
   onOpenSettings = vi.fn(),
   onOpenOverview = vi.fn(),
   onFocusComposer = vi.fn(),
@@ -134,7 +133,6 @@ const renderChatPanel = ({
   warning?: string | null
   missingApiKeyMessage?: string | null
   unavailableMessage?: string | null
-  onToggleCollapse?: () => void
   onOpenSettings?: () => void
   onOpenOverview?: () => void
   onFocusComposer?: () => void
@@ -189,11 +187,9 @@ const renderChatPanel = ({
           isThreadLoading={isThreadLoading}
           warning={warning}
           staleSuggestionMessageIds={[]}
-          panelSize={25}
           composerFocusToken={0}
           modelOptions={modelOptions}
           selectedModelId={selectedModelId}
-          onToggleCollapse={onToggleCollapse}
           onSelectModel={onSelectModel}
           onOpenSettings={onOpenSettings}
           onOpenOverview={onOpenOverview}
@@ -399,7 +395,6 @@ describe('ChatPanel', () => {
     renderChatPanel()
 
     expect(screen.queryByRole('heading', { name: 'Chat' })).not.toBeInTheDocument()
-    expect(screen.getByText('Chat')).toBeInTheDocument()
     expect(screen.queryByRole('checkbox', { name: /raw/i })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Back' })).toBeInTheDocument()
     expect(screen.getByTestId('chat-thread-detail-header')).toHaveTextContent('New chat')
@@ -409,7 +404,6 @@ describe('ChatPanel', () => {
     expect(screen.getByRole('button', { name: /gemini model/i })).toHaveTextContent('2.5 Flash')
     expect(screen.getByPlaceholderText(/type \/ for commands/i)).toBeInTheDocument()
     expect(screen.getAllByRole('button', { name: 'New Chat' })).toHaveLength(1)
-    expect(screen.getByRole('button', { name: 'Collapse Chat Panel' })).toBeInTheDocument()
   })
 
   it('shows a busy overview placeholder until the thread list has settled', () => {
@@ -445,7 +439,6 @@ describe('ChatPanel', () => {
       onOpenSettings,
       onOpenOverview: vi.fn(),
       onFocusComposer: vi.fn(),
-      onToggleCollapse: vi.fn(),
       onBeforeSend: vi.fn(),
     })
 
@@ -519,26 +512,6 @@ describe('ChatPanel', () => {
     expect(onOpenSettings).toHaveBeenCalledOnce()
   })
 
-  it('renders the collapse button in the outer panel header chrome', () => {
-    renderChatPanel({ mode: 'overview' })
-
-    const headerActions = screen.getByTestId('chat-panel-chrome-actions')
-    expect(headerActions).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Collapse Chat Panel' })).toBeInTheDocument()
-    expect(screen.getByTestId('chat-thread-overview-header')).toHaveTextContent('Sessions')
-    expect(screen.getAllByRole('button', { name: 'New Chat' })).toHaveLength(1)
-  })
-
-  it('calls the collapse handler from the top-right header control', async () => {
-    const user = userEvent.setup()
-    const onToggleCollapse = vi.fn()
-    renderChatPanel({ onToggleCollapse })
-
-    await user.click(screen.getByRole('button', { name: 'Collapse Chat Panel' }))
-
-    expect(onToggleCollapse).toHaveBeenCalledTimes(1)
-  })
-
   it('renders structured suggestion data with a status line', async () => {
     renderChatPanel({
       messages: [buildSuggestionMessage('msg-1', 2)],
@@ -564,11 +537,9 @@ describe('ChatPanel', () => {
             mode="thread"
             warning={null}
             staleSuggestionMessageIds={['msg-1']}
-            panelSize={25}
             composerFocusToken={0}
             modelOptions={modelOptions}
             selectedModelId="gemini-2.5-flash"
-            onToggleCollapse={vi.fn()}
             onSelectModel={vi.fn()}
             onOpenOverview={vi.fn()}
             onFocusComposer={vi.fn()}
@@ -1030,12 +1001,10 @@ describe('ChatPanel', () => {
             mode="thread"
             warning={null}
             staleSuggestionMessageIds={[]}
-            panelSize={25}
             composerFocusToken={0}
             modelOptions={modelOptions}
             selectedModelId="gemini-2.5-flash"
             onSelectModel={vi.fn()}
-            onToggleCollapse={vi.fn()}
             onOpenOverview={vi.fn()}
             onFocusComposer={vi.fn()}
             pendingAttachments={pendingAttachments}

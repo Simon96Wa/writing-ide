@@ -36,7 +36,7 @@ Make selection-to-Chat, Document-scoped Chat actions and Chat source navigation 
 
 ## Blocked by
 
-- [#309 Open Chat as a workspace tab](309-open-chat-as-a-workspace-tab.md)
+- [#309 Open Chat as a workspace tab](../../review/309-open-chat-as-a-workspace-tab.md)
 
 ## Labels
 

@@ -1,4 +1,4 @@
-import { act, render, screen } from '@testing-library/react'
+import { act, render } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from '../App'
@@ -84,13 +84,13 @@ describe('App panel layout persistence seam', () => {
 
     setItem.mockClear()
     act(() => {
-      groupProps?.onLayoutChanged?.({ explorer: 15, editor: 60, chat: 25 })
+      groupProps?.onLayoutChanged?.({ explorer: 15, editor: 85, chat: 0 })
     })
 
     expect(setItem).toHaveBeenCalledTimes(1)
     expect(setItem).toHaveBeenCalledWith(
       LAYOUT_STORAGE_KEY,
-      JSON.stringify({ explorer: 15, editor: 60, chat: 25 }),
+      JSON.stringify({ explorer: 15, editor: 85, chat: 0 }),
     )
   })
 
@@ -103,7 +103,7 @@ describe('App panel layout persistence seam', () => {
     groupHandleMock.setLayout.mockClear()
 
     act(() => {
-      groupProps?.onLayoutChanged?.({ explorer: 15, editor: 60, chat: 25 })
+      groupProps?.onLayoutChanged?.({ explorer: 15, editor: 85, chat: 0 })
     })
 
     expect(groupHandleMock.setLayout).not.toHaveBeenCalled()
@@ -120,12 +120,10 @@ describe('App panel layout persistence seam', () => {
     expect(groupProps?.defaultLayout).toEqual({
       explorer: 34,
       editor: 66,
-      chat: 0,
     })
-    expect(panelMock.mock.calls.slice(-3).map(([props]) => [props.id, props.minSize])).toEqual([
+    expect(panelMock.mock.calls.slice(-2).map(([props]) => [props.id, props.minSize])).toEqual([
       ['explorer', '0%'],
       ['editor', '0%'],
-      ['chat', '0%'],
     ])
     expect(groupHandleMock.setLayout).not.toHaveBeenCalled()
   })
@@ -152,7 +150,6 @@ describe('App panel layout persistence seam', () => {
     expect(groupHandleMock.setLayout).toHaveBeenCalledWith({
       explorer: 0,
       editor: 100,
-      chat: 0,
     })
   })
 
@@ -165,24 +162,6 @@ describe('App panel layout persistence seam', () => {
     const groupProps = groupMock.mock.calls.at(-1)?.[0] as {
       defaultLayout?: Record<string, number>
     } | undefined
-    expect(groupProps?.defaultLayout).toEqual(storedLayout)
-  })
-
-  it('updates the collapsed panel control after a completed collapse layout', () => {
-    render(<App />)
-
-    const groupProps = groupMock.mock.calls.at(-1)?.[0] as {
-      onLayoutChanged?: (layout: Record<string, number>) => void
-    } | undefined
-    act(() => {
-      groupProps?.onLayoutChanged?.({ explorer: 20, editor: 80, chat: 0 })
-    })
-
-    const collapsedChatToggle = screen.getByTestId('workspace-chat-toggle')
-    expect(collapsedChatToggle).toBeInTheDocument()
-    expect(collapsedChatToggle.querySelector('button')).toHaveAttribute(
-      'aria-label',
-      'Expand Chat Panel',
-    )
+    expect(groupProps?.defaultLayout).toEqual({ explorer: 18, editor: 82 })
   })
 })

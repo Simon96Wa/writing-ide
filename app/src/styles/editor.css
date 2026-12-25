@@ -36,6 +36,7 @@
 }
 
 .editor-tab-groups {
+  flex: 1;
   display: flex;
   width: 100%;
   min-width: 0;
@@ -93,7 +94,7 @@
   padding: 12px var(--editor-inline-padding);
 }
 
-.editor-stack--split .editor-view-slot--pdf:not([hidden]) {
+.editor-stack--split .editor-view-slot--full:not([hidden]) {
   padding: 0;
 }
 
@@ -209,7 +210,7 @@
   position: relative;
 }
 
-.panel--editor .panel-body,
+.panel--editor .panel-body:not(.chat-panel-body),
 .panel--editor .panel-body--editor {
   position: relative;
   padding: 12px var(--editor-inline-padding);
@@ -220,6 +221,7 @@
   padding-right: 4px;
 }
 
+.panel--editor .panel-body--editor:has(.editor-view-slot--full:not([hidden])),
 .panel--editor.panel--editor-split .panel-body--editor {
   padding: 0;
 }
@@ -2344,4 +2346,8 @@
 
 .editor-confirm-actions button.is-secondary {
   background: #fff7ed;
+}
+
+.editor-view-slot > .panel--chat {
+  flex: 1;
 }

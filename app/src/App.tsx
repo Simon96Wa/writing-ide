@@ -1,5 +1,5 @@
 import {
-  type ReactNode,
+
   type MutableRefObject,
   useCallback,
   useEffect,
@@ -23,7 +23,7 @@ import './styles/explorer.css'
 import './styles/editor.css'
 import './styles/chat.css'
 import { type TreeNode, type FileNode, isDirectoryNode } from './types/file-system'
-import { type OpenTab } from './types/editor'
+import { chatTab, type OpenTab } from './types/editor'
 import {
   type PanelId,
   type PanelLayout,
@@ -31,6 +31,7 @@ import {
   clearFileEntries,
   loadActiveTab,
   loadLayout,
+  loadEditorSplit,
   loadOpenTabs,
   loadWorkspaceRoot,
   loadFileEntries,
@@ -242,42 +243,6 @@ const collectExplorerDocumentIds = (
   })
   return documentIds
 }
-
-const ChatPanelToggleIcon = ({
-  children,
-}: {
-  children: ReactNode
-}) => (
-  <svg viewBox="0 0 20 20" aria-hidden="true" focusable="false">
-    {children}
-  </svg>
-)
-
-const SidePanelExpandIcon = () => (
-  <ChatPanelToggleIcon>
-    <path
-      d="M4.75 4.75h10.5a1 1 0 0 1 1 1v8.5a1 1 0 0 1-1 1H4.75a1 1 0 0 1-1-1v-8.5a1 1 0 0 1 1-1Z"
-      fill="none"
-      stroke="currentColor"
-      strokeLinejoin="round"
-      strokeWidth="1.35"
-    />
-    <path
-      d="M12.25 4.75v10.5"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.35"
-    />
-    <path
-      d="m7.5 10 2-2m-2 2 2 2"
-      fill="none"
-      stroke="currentColor"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      strokeWidth="1.5"
-    />
-  </ChatPanelToggleIcon>
-)
 
 const findPreviewTabIndex = (tabs: OpenTab[]) =>
   tabs.findIndex((tab) => !tab.isPinned)
@@ -587,7 +552,7 @@ function App({
   const pendingPanelLayoutFrameRef = useRef<number | undefined>(undefined)
   const explorerPanelRef = usePanelRef()
   const editorPanelRef = usePanelRef()
-  const chatPanelRef = usePanelRef()
+  const [chatOpen, setChatOpen] = useState(() => loadEditorSplit().chatOpen ?? loadLayout().chat > 0)
   const setWorkspaceGroupRef = useCallback((nextGroupRef: GroupImperativeHandle | null) => {
     workspaceGroupRef.current = nextGroupRef
 
@@ -604,6 +569,10 @@ function App({
     () => getWorkspacePanelView(panelControllerState),
     [panelControllerState],
   )
+  const workspaceLayout = {
+    explorer: panelState.layout.explorer,
+    editor: panelState.layout.editor + panelState.layout.chat,
+  }
   const requestPanelLayout = useCallback((layout: PanelLayout) => {
     pendingPanelLayoutRef.current = layout
     if (pendingPanelLayoutFrameRef.current !== undefined) {
@@ -622,11 +591,10 @@ function App({
       const currentLayout = group.getLayout()
       const alreadyApplied = (
         Math.abs((currentLayout.explorer ?? 0) - nextLayout.explorer) < 0.001
-        && Math.abs((currentLayout.editor ?? 0) - nextLayout.editor) < 0.001
-        && Math.abs((currentLayout.chat ?? 0) - nextLayout.chat) < 0.001
+        && Math.abs((currentLayout.editor ?? 0) - nextLayout.editor - nextLayout.chat) < 0.001
       )
       if (!alreadyApplied) {
-        group.setLayout(nextLayout)
+        group.setLayout({ explorer: nextLayout.explorer, editor: nextLayout.editor + nextLayout.chat })
       }
     })
   }, [])
@@ -746,9 +714,14 @@ function App({
     ),
   )
 
+  // The virtual Chat tab can receive focus while the other group still provides document context.
+  const lastDocumentId = useRef(activeTabId)
+  useEffect(() => {
+    if (activeTabId !== chatTab.id) lastDocumentId.current = activeTabId
+  }, [activeTabId])
   const activeTab = useMemo(() => {
-    if (!activeTabId) return null
-    return openTabs.find((tab) => tab.id === activeTabId) ?? null
+    const id = activeTabId === chatTab.id ? lastDocumentId.current : activeTabId
+    return openTabs.find((tab) => tab.id === id) ?? null
   }, [activeTabId, openTabs])
   const handleStartNewChatThread = useCallback(() => {
     const capturedTab = activeTab
@@ -1486,10 +1459,11 @@ function App({
   }, [applyPanelEvent])
 
   const handleLayout = useCallback((nextLayout: Record<string, number>) => {
-    applyPanelEvent({ type: 'resize-completed', layout: nextLayout })
+    applyPanelEvent({ type: 'resize-completed', layout: { ...nextLayout, chat: 0 } })
   }, [applyPanelEvent])
 
   const resetPanelLayout = useCallback(() => {
+    setChatOpen(true)
     applyPanelEvent({ type: 'reset-layout' })
     setEditorSplitResetVersion((version) => version + 1)
   }, [applyPanelEvent])
@@ -3004,8 +2978,12 @@ function App({
   }, [])
 
   const handleTogglePanel = useCallback((panelId: PanelId) => {
-    if (panelId === 'chat' && !panelState.visibility.chat) {
-      setSelectedChatThreadId(undefined)
+    if (panelId === 'chat') {
+      if (!chatOpen) setSelectedChatThreadId(undefined)
+      setChatOpen(true)
+      setActiveTabId(chatTab.id)
+      if (panelState.visibility.editor) return
+      panelId = 'editor'
     }
 
     if (panelState.mode !== 'desktop') {
@@ -3015,9 +2993,7 @@ function App({
 
     const panel = panelId === 'explorer'
       ? explorerPanelRef.current
-      : panelId === 'editor'
-        ? editorPanelRef.current
-        : chatPanelRef.current
+      : editorPanelRef.current
     if (!panel) return
 
     if (panel.isCollapsed()) panel.expand()
@@ -3025,16 +3001,31 @@ function App({
 
     const nextLayout = workspaceGroupRef.current?.getLayout()
     if (nextLayout) {
-      applyPanelEvent({ type: 'resize-completed', layout: nextLayout })
+      applyPanelEvent({ type: 'resize-completed', layout: { ...nextLayout, chat: 0 } })
     }
   }, [
     applyPanelEvent,
-    chatPanelRef,
+    chatOpen,
     editorPanelRef,
     explorerPanelRef,
     panelState.mode,
-    panelState.visibility.chat,
+    panelState.visibility.editor,
   ])
+
+  const closeChat = () => {
+    const composer = assistantRuntimeHost.getClient().composer
+    const draft = composer.getState()
+    if (draft.text || draft.attachments.length || pendingChatAttachments.length || immediateSelection) {
+      if (!window.confirm('Discard unsent Chat text and attachments?')) return false
+      void composer.reset()
+      setImmediateSelection(null)
+      attachmentCaptureGenerationRef.current++
+      setPendingChatAttachments([])
+    }
+    setChatOpen(false)
+    if (activeTabId === chatTab.id) setActiveTabId(activeTab?.id ?? openTabsRef.current[0]?.id ?? null)
+    return true
+  }
 
   const handleMenuTogglePanel = useCallback((panelId: PanelId) => {
     setIsAssistantSettingsOpen(false)
@@ -3195,10 +3186,8 @@ function App({
       if (sendSelectionsImmediately) setImmediateSendNotice(reason)
       handleFocusChatComposer()
     }
-    if (!panelState.visibility.chat) {
-      handleTogglePanel('chat')
-    }
-  }, [attachmentBudget, connectivityState.isAvailable, connectivityState.unavailableMessage, handleFocusChatComposer, handleTogglePanel, isChatOverviewLoading, isSelectedThreadLoading, missingApiKeyMessage, panelState.visibility.chat, promptConfigState.status, sendSelectionsImmediately])
+    handleTogglePanel('chat')
+  }, [attachmentBudget, connectivityState.isAvailable, connectivityState.unavailableMessage, handleFocusChatComposer, handleTogglePanel, isChatOverviewLoading, isSelectedThreadLoading, missingApiKeyMessage, promptConfigState.status, sendSelectionsImmediately])
 
   const handleAddSelectionToChat = useCallback((selection: EditorSelectionChatSource) => {
     handoffSelection(createEditorSelectionAttachment(selection, `writingi-${globalThis.crypto.randomUUID()}`))
@@ -3255,8 +3244,8 @@ function App({
     setImmediateSendNotice(null)
     setSelectedChatThreadId(undefined)
     setImmediateSelection({ snapshot: attachment.snapshot, prompt: action.prompt, documentSnapshot })
-    if (!panelState.visibility.chat) handleTogglePanel('chat')
-  }, [activeTab, activeWorkspaceFileAccess, canLeaveCurrentThread, connectivityState.isAvailable, connectivityState.unavailableMessage, handleTogglePanel, isAiFeaturesEnabled, isChatOverviewLoading, isSelectedThreadLoading, missingApiKeyMessage, panelState.visibility.chat, promptConfigState.status])
+    handleTogglePanel('chat')
+  }, [activeTab, activeWorkspaceFileAccess, canLeaveCurrentThread, connectivityState.isAvailable, connectivityState.unavailableMessage, handleTogglePanel, isAiFeaturesEnabled, isChatOverviewLoading, isSelectedThreadLoading, missingApiKeyMessage, promptConfigState.status])
 
   const handleSelectAssistantModel = useCallback((modelId: string) => {
     assistantSettingsStore.replaceSettings({
@@ -3354,14 +3343,10 @@ function App({
           inert={appSupportState.isSupported ? undefined : true}
         >
           <MenuBar
-            collapsed={panelState.collapsed}
-            toggleDisabled={panelState.toggleDisabled}
+            collapsed={{ ...panelState.collapsed, chat: !chatOpen }}
+            toggleDisabled={{ ...panelState.toggleDisabled, chat: false, editor: panelState.visibility.editor && !panelState.visibility.explorer }}
             editorTooltip={activeTab ? `Editor - ${activeTab.name}` : 'Editor'}
-            chatTooltip={
-              panelState.mode === 'single-panel'
-                ? 'Assistant requires a viewport of at least 480 px'
-                : 'Chat'
-            }
+            chatTooltip="Chat"
             onHomeClick={handleHomeClick}
             onTogglePanel={handleMenuTogglePanel}
             onOpenHelp={handleToggleSampleWorkspace}
@@ -3409,24 +3394,10 @@ function App({
                 : undefined
             }
           >
-            {panelState.mode === 'desktop' && panelState.collapsed.chat ? (
-              <div className="workspace-chat-toggle" data-testid="workspace-chat-toggle">
-                <button
-                  type="button"
-                  className="action-button action-button--icon action-button--chrome"
-                  aria-label="Expand Chat Panel"
-                  data-tooltip="Expand Chat Panel"
-                  disabled={panelState.toggleDisabled.chat}
-                  onClick={() => handleTogglePanel('chat')}
-                >
-                  <SidePanelExpandIcon />
-                </button>
-              </div>
-            ) : null}
             <Group
               className="panel-group"
               orientation="horizontal"
-              defaultLayout={panelState.layout}
+              defaultLayout={workspaceLayout}
               onLayoutChanged={handleLayout}
               id="ide-layout"
               groupRef={setWorkspaceGroupRef}
@@ -3475,6 +3446,63 @@ function App({
                 panelRef={editorPanelRef}
               >
                 <EditorPanel
+                  onOpenChat={() => handleMenuTogglePanel('chat')}
+                  onCloseChat={closeChat}
+                  chatView={chatOpen && (
+                    <ChatPanel
+                      mode={effectiveChatNavigationMode}
+                      missingApiKeyMessage={missingApiKeyMessage}
+                      unavailableMessage={connectivityState.unavailableMessage}
+                      isOverviewLoading={isChatOverviewLoading}
+                      isThreadLoading={isSelectedThreadLoading}
+                      warning={[chatThreadListError, suggestionWarning, modelCatalogMessage, immediateSendNotice].filter(Boolean).join(' ').trim() || null}
+                      staleSuggestionMessageIds={staleSuggestionMessageIds}
+                      composerFocusToken={chatComposerFocusToken}
+                      modelOptions={assistantModelOptions}
+                      selectedModelId={assistantSettings.modelId}
+                      onSelectModel={handleSelectAssistantModel}
+                      onOpenSettings={handleOpenAssistantSettings}
+                      onOpenOverview={handleOpenOverview}
+                      onFocusComposer={handleFocusChatComposer}
+                      onBeforeThreadChange={canLeaveCurrentThread}
+                      onBeforeSend={handleBeforeSend}
+                      slashCommands={promptConfigState.active.slashCommands}
+                      hasActiveEditableDocument={Boolean(activeTab && isEditableFile(activeTab.name))}
+                      onStartNewThread={handleStartNewChatThread}
+                      pendingAttachments={pendingChatAttachments}
+                      onAddChatSelection={(text, passage) => {
+                        setPendingChatAttachments((attachments) => [...attachments, {
+                          status: 'ready',
+                          snapshot: {
+                            version: 1,
+                            id: `writingi-${globalThis.crypto.randomUUID()}`,
+                            source: { kind: 'chat-selection', passage },
+                            label: 'Selection from chat',
+                            text,
+                          },
+                        }])
+                        handleFocusChatComposer()
+                      }}
+                      onRemovePendingAttachment={handleRemovePendingChatAttachment}
+                      getAttachmentTooltipPath={getChatAttachmentTooltipPath}
+                      onOpenAttachmentDocument={handleOpenAttachmentDocument}
+                      onOpenSource={handleOpenSource}
+                      isAttachmentSnapshotPending={isAttachmentSnapshotPending}
+                      attachmentBlockMessage={attachmentBlockMessage}
+                      sendSelectionsImmediately={sendSelectionsImmediately}
+                      onSendSelectionsImmediatelyChange={setSendSelectionsImmediately}
+                      immediateSelection={immediateSelection}
+                      onImmediateSelectionHandled={() => setImmediateSelection(null)}
+                      onImmediateSelectionUnavailable={(selection, reason) => {
+                        if (!('snapshot' in selection)) {
+                          setPendingChatAttachments((attachments) => [...attachments, { status: 'ready', snapshot: selection }])
+                          handleFocusChatComposer()
+                        }
+                        setImmediateSendNotice(reason)
+                        setImmediateSelection(null)
+                      }}
+                    />
+                  )}
                   openTabs={openTabs}
                   activeTabId={activeTabId}
                   persistSplitLayout={workspaceMode === 'real'}
@@ -3487,7 +3515,7 @@ function App({
                   }
                   tabWarning={tabWarning}
                   pdfWarning={null}
-                  panelSize={panelState.layout.editor}
+                  panelSize={workspaceLayout.editor}
                   closeConfirmState={closeConfirmState}
                   onCloseTab={handleRequestCloseTab}
                   onCloseOtherTabs={handleRequestCloseOtherTabs}
@@ -3534,72 +3562,7 @@ function App({
                   onOpenSettings={handleOpenAssistantSettings}
                 />
               </Panel>
-              <Separator className="panel-handle" />
-              <Panel
-                id="chat"
-                collapsible={panelState.mode === 'desktop'}
-                minSize={panelState.mode === 'desktop' ? '20%' : '0%'}
-                panelRef={chatPanelRef}
-              >
-                <ChatPanel
-                  mode={effectiveChatNavigationMode}
-                  missingApiKeyMessage={missingApiKeyMessage}
-                  unavailableMessage={connectivityState.unavailableMessage}
-                  isOverviewLoading={isChatOverviewLoading}
-                  isThreadLoading={isSelectedThreadLoading}
-                  warning={[chatThreadListError, suggestionWarning, modelCatalogMessage, immediateSendNotice].filter(Boolean).join(' ').trim() || null}
-                  staleSuggestionMessageIds={staleSuggestionMessageIds}
-                  panelSize={panelState.layout.chat}
-                  composerFocusToken={chatComposerFocusToken}
-                  modelOptions={assistantModelOptions}
-                  selectedModelId={assistantSettings.modelId}
-                  isCollapseDisabled={
-                    panelState.toggleDisabled.chat
-                  }
-                  onSelectModel={handleSelectAssistantModel}
-                  onToggleCollapse={() => handleTogglePanel('chat')}
-                  onOpenSettings={handleOpenAssistantSettings}
-                  onOpenOverview={handleOpenOverview}
-                  onFocusComposer={handleFocusChatComposer}
-                  onBeforeThreadChange={canLeaveCurrentThread}
-                  onBeforeSend={handleBeforeSend}
-                  slashCommands={promptConfigState.active.slashCommands}
-                  hasActiveEditableDocument={Boolean(activeTab && isEditableFile(activeTab.name))}
-                  onStartNewThread={handleStartNewChatThread}
-                  pendingAttachments={pendingChatAttachments}
-                  onAddChatSelection={(text, passage) => {
-                    setPendingChatAttachments((attachments) => [...attachments, {
-                      status: 'ready',
-                      snapshot: {
-                        version: 1,
-                        id: `writingi-${globalThis.crypto.randomUUID()}`,
-                        source: { kind: 'chat-selection', passage },
-                        label: 'Selection from chat',
-                        text,
-                      },
-                    }])
-                    handleFocusChatComposer()
-                  }}
-                  onRemovePendingAttachment={handleRemovePendingChatAttachment}
-                  getAttachmentTooltipPath={getChatAttachmentTooltipPath}
-                  onOpenAttachmentDocument={handleOpenAttachmentDocument}
-                  onOpenSource={handleOpenSource}
-                  isAttachmentSnapshotPending={isAttachmentSnapshotPending}
-                  attachmentBlockMessage={attachmentBlockMessage}
-                  sendSelectionsImmediately={sendSelectionsImmediately}
-                  onSendSelectionsImmediatelyChange={setSendSelectionsImmediately}
-                  immediateSelection={immediateSelection}
-                  onImmediateSelectionHandled={() => setImmediateSelection(null)}
-                  onImmediateSelectionUnavailable={(selection, reason) => {
-                    if (!('snapshot' in selection)) {
-                      setPendingChatAttachments((attachments) => [...attachments, { status: 'ready', snapshot: selection }])
-                      handleFocusChatComposer()
-                    }
-                    setImmediateSendNotice(reason)
-                    setImmediateSelection(null)
-                  }}
-                />
-              </Panel>
+
             </Group>
             {pendingExplorerDeleteRequest ? (
               <EditorConfirmDialog

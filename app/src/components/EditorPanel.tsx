@@ -12,7 +12,7 @@ import StarterKit from '@tiptap/starter-kit'
 import { TableOfContents, type TableOfContentData, type TableOfContentDataItem } from '@tiptap/extension-table-of-contents'
 import { Markdown } from '@tiptap/markdown'
 import { Group, Panel, Separator, type GroupImperativeHandle } from 'react-resizable-panels'
-import type { OpenTab } from '../types/editor'
+import { chatTab, type OpenTab } from '../types/editor'
 import { loadEditorSplit, saveEditorSplit } from '../types/layout'
 import type { FileNode } from '../types/file-system'
 import { isExplorerFavoriteEligible } from '../utils/explorer-semantic-model'
@@ -2479,6 +2479,9 @@ const TabEditor = ({
 }
 
 type EditorPanelProps = {
+  chatView?: ReactNode
+  onOpenChat?: () => void
+  onCloseChat?: () => boolean
   openTabs: OpenTab[]
   activeTabId: string | null
   persistSplitLayout?: boolean
@@ -2594,7 +2597,10 @@ export function EditorConfirmDialog({
 }
 
 export function EditorPanel({
-  openTabs,
+  chatView,
+  onOpenChat,
+  onCloseChat,
+  openTabs: documents,
   activeTabId,
   persistSplitLayout = false,
   splitResetVersion = 0,
@@ -2671,6 +2677,10 @@ export function EditorPanel({
   const [splitWidth, setSplitWidth] = useState(initialSplit?.leftWidth ?? 50)
   const [savedSplitWidth, setSavedSplitWidth] = useState(initialSplit?.leftWidth ?? 50)
   const previousPersistenceScope = useRef(persistSplitLayout)
+  const hasChat = Boolean(chatView)
+  const openTabs = useMemo(() => hasChat ? [...documents, chatTab] : documents, [documents, hasChat])
+  const selectedTabId = openTabs.some((tab) => tab.id === activeTabId) ? activeTabId : openTabs[0]?.id
+  const hadChat = useRef(initialSplit?.chatOpen ?? false)
   const rightTabs = openTabs.filter((tab) => rightTabIds.includes(tab.id))
   const leftTabs = openTabs.filter((tab) => !rightTabIds.includes(tab.id))
   const split = rightTabs.length > 0 && leftTabs.length > 0
@@ -2706,7 +2716,8 @@ export function EditorPanel({
     splitGroupRef.current?.setLayout({ 'editor-left': 50, 'editor-right': 50 })
     setSplitWidth(50)
     setSavedSplitWidth(50)
-  }, [splitResetVersion])
+    if (hasChat) setRightTabIds([chatTab.id])
+  }, [splitResetVersion, hasChat])
   useEffect(() => {
     if (!activeTabId) return
     if (rightTabIds.includes(activeTabId)) setRightActiveTabId(activeTabId)
@@ -2714,12 +2725,16 @@ export function EditorPanel({
   }, [activeTabId, rightTabIds])
   useEffect(() => {
     if (isInitialWorkspaceRestorePending) return
+    const openingChat = hasChat && !hadChat.current
+    hadChat.current = hasChat
     setRightTabIds((ids) => {
       const current = ids.filter((id) => openTabs.some((tab) => tab.id === id))
-      const normalized = current.length === openTabs.length ? [] : current
-      return normalized.length === ids.length && normalized.every((id, index) => id === ids[index]) ? ids : normalized
+      if (openingChat) return [...current.filter((id) => id !== chatTab.id), chatTab.id]
+      // A lone Chat keeps its default side for the first Document.
+      const normalized = current.length === openTabs.length && !(hasChat && openTabs.length === 1) ? [] : current
+      return normalized.length === ids.length ? ids : normalized
     })
-  }, [isInitialWorkspaceRestorePending, openTabs, rightTabIds])
+  }, [isInitialWorkspaceRestorePending, openTabs, hasChat])
   useEffect(() => {
     if (previousPersistenceScope.current !== persistSplitLayout) {
       previousPersistenceScope.current = persistSplitLayout
@@ -2733,12 +2748,13 @@ export function EditorPanel({
     }
     if (!persistSplitLayout || isInitialWorkspaceRestorePending) return
     saveEditorSplit({
+      chatOpen: hasChat,
       rightTabIds: rightTabIds.filter((id) => openTabs.some((tab) => tab.id === id)),
       leftActiveTabId: selectedLeft,
       rightActiveTabId: selectedRight,
       leftWidth: savedSplitWidth,
     })
-  }, [persistSplitLayout, isInitialWorkspaceRestorePending, openTabs, rightTabIds, selectedLeft, selectedRight, savedSplitWidth, activeTabId, restoredDocumentIds])
+  }, [persistSplitLayout, isInitialWorkspaceRestorePending, openTabs, rightTabIds, selectedLeft, selectedRight, savedSplitWidth, activeTabId, restoredDocumentIds, hasChat])
   const suggestionState = useSyncExternalStore(suggestionStore.subscribe, suggestionStore.getState)
   const resolvedCloseConfirmState = closeConfirmState
     ?? (closeConfirmTab ? { action: 'close-tab' as const, tabs: [closeConfirmTab] } : null)
@@ -2821,7 +2837,8 @@ export function EditorPanel({
     if (split && (rightTabIds.includes(tabId) ? rightTabs : leftTabs).length === 1) {
       focusAfterCloseRef.current = tabId
     }
-    onCloseTab(tabId)
+    if (tabId === chatTab.id) onCloseChat?.()
+    else onCloseTab(tabId)
   }
 
   const openTabContextMenu = (tabId: string, position: { x: number; y: number }, triggerElement: HTMLElement) => {
@@ -2851,12 +2868,14 @@ export function EditorPanel({
   const handleCloseOthers = (tabId: string) => {
     closeTabContextMenu()
     if (split) focusTabAfterMoveRef.current = tabId
+    if (chatView && tabId !== chatTab.id && !onCloseChat?.()) return
     onCloseOtherTabs(tabId)
   }
 
   const handleCloseAll = (tabId: string) => {
     closeTabContextMenu()
     if (split) focusAfterCloseRef.current = tabId
+    if (chatView && !onCloseChat?.()) return
     onCloseAllTabs(tabId)
   }
 
@@ -2918,7 +2937,7 @@ export function EditorPanel({
         label: split ? 'Move to other group' : 'Move to new group',
         onSelect: () => moveTab(tabContextMenu.tabId, rightTabIds.includes(tabContextMenu.tabId) ? 'left' : 'right'),
       }] : []),
-      ...(contextMenuTab && contextMenuTab.kind !== 'prompt-builder' && isExplorerFavoriteEligible({
+      ...(contextMenuTab && contextMenuTab !== chatTab && contextMenuTab.kind !== 'prompt-builder' && isExplorerFavoriteEligible({
         name: contextMenuTab.name,
         isFolder: false,
         isPlaceholder: false,
@@ -2984,7 +3003,7 @@ export function EditorPanel({
               {...(split && dropTarget(groupIndex === 0 ? 'left' : 'right'))}
             >
               {tabs.map((tab) => {
-                const isActive = split ? tab.id === (groupIndex === 0 ? selectedLeft : selectedRight) : tab.id === activeTabId
+                const isActive = split ? tab.id === (groupIndex === 0 ? selectedLeft : selectedRight) : tab.id === selectedTabId
                 const isPreview = !tab.isPinned
                 return (
                   <div
@@ -3025,6 +3044,7 @@ export function EditorPanel({
           ) : (
             <div className="editor-tabs editor-tabs--empty" aria-hidden="true" />
           )}
+          {onOpenChat && <button type="button" className="action-button action-button--icon" aria-label="Open Chat" data-tooltip="Open Chat" onClick={onOpenChat}>+</button>}
         </div>
         {activeTabEditor && activeTab ? (
           <EditorToolbar
@@ -3078,17 +3098,19 @@ export function EditorPanel({
             <>
               {openTabs.map((tab) => {
                 const isRight = rightTabIds.includes(tab.id)
-                const isVisible = split ? tab.id === (isRight ? selectedRight : selectedLeft) : tab.id === activeTabId
+                const isVisible = split ? tab.id === (isRight ? selectedRight : selectedLeft) : tab.id === selectedTabId
                 return (
                 <div
                   key={tab.id}
-                  className={`editor-view-slot${tab.kind === 'pdf' ? ' editor-view-slot--pdf' : ''}`}
+                  className={`editor-view-slot${tab.kind === 'pdf' || tab === chatTab ? ' editor-view-slot--full' : ''}`}
                   hidden={!isVisible}
                   style={split ? { left: isRight ? `${splitWidth}%` : 0, width: `${isRight ? 100 - splitWidth : splitWidth}%` } : undefined}
                   onFocusCapture={() => { if (tab.id !== activeTabId) onSelectTab(tab.id) }}
                   onPointerDownCapture={() => { if (tab.id !== activeTabId) onSelectTab(tab.id) }}
                 >
-                {tab.kind === 'prompt-builder'
+                {tab === chatTab
+                  ? chatView
+                  : tab.kind === 'prompt-builder'
                   ? <div className={`editor-tab-content ${isVisible ? 'is-active' : ''}`} hidden={!isVisible}><PromptBuilder /></div>
                   : tab.kind === 'pdf'
                   ? <PdfViewerTab

@@ -39,7 +39,7 @@ Let a writer open multiple Chat tabs, each beginning at the Thread overview, and
 
 ## Blocked by
 
-- [#309 Open Chat as a workspace tab](../backlog/split-view-workspace/309-open-chat-as-a-workspace-tab.md)
+- [#309 Open Chat as a workspace tab](../review/309-open-chat-as-a-workspace-tab.md)
 - [#310 Decide simultaneous Chat runtime integration](310-decide-simultaneous-chat-runtime-integration.md), including its reviewed outcome and any resulting blocker.
 
 ## Labels
