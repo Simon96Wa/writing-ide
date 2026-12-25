@@ -139,6 +139,7 @@ describe('ExplorerPanel adapter', () => {
     expect(screen.queryByRole('tree', { name: 'Directories' })).not.toBeInTheDocument()
     const fileResult = screen.getByRole('button', { name: 'Open draft.md in project/notes/chapter' })
     expect(fileResult).toHaveTextContent('project/notes/chapter')
+    expect(fileResult).toHaveAttribute('data-tooltip', 'project/notes/chapter/draft.md')
     fireEvent.click(fileResult)
     act(() => vi.advanceTimersByTime(50))
     expect(props.onOpenFile).toHaveBeenCalledWith(draft, 'preview')

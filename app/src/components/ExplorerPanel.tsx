@@ -1305,6 +1305,7 @@ export function ExplorerPanel({
           className="explorer-search-result"
           key={node.id}
           aria-label={`${isDirectoryNode(node) ? 'Reveal' : 'Open'} ${node.name} in ${parentPath}`}
+          data-tooltip={getExplorerItemTooltipPath(node.id, tree)}
           onClick={() => {
             if (!isDirectoryNode(node)) {
               handleSelectItems([node.id], '')

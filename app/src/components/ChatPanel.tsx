@@ -1822,7 +1822,7 @@ export function ChatPanel({
             </div>
           )}
           <ChatComposer
-            isComposerUnavailable={Boolean(unavailableMessage || isHydrating)}
+            isComposerUnavailable={isHydrating}
             isSendBlocked={Boolean(
               missingApiKeyMessage
               || unavailableMessage
