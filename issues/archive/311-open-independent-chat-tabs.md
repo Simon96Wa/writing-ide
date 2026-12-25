@@ -1,6 +1,8 @@
+> Archived: superseded by the single-Chat-tab scope. This issue is not an active implementation or review task.
+
 ## Parent
 
-- [Split-View Workspace PRD](PRD.md), especially stories 22–27, 29–36 and 45–47.
+- [Split-View Workspace PRD](../backlog/split-view-workspace/PRD.md), especially stories 22–27, 29–36 and 45–47.
 
 ## Type
 
@@ -37,7 +39,7 @@ Let a writer open multiple Chat tabs, each beginning at the Thread overview, and
 
 ## Blocked by
 
-- [#309 Open Chat as a workspace tab](309-open-chat-as-a-workspace-tab.md)
+- [#309 Open Chat as a workspace tab](../review/309-open-chat-as-a-workspace-tab.md)
 - [#310 Decide simultaneous Chat runtime integration](310-decide-simultaneous-chat-runtime-integration.md), including its reviewed outcome and any resulting blocker.
 
 ## Labels

@@ -35,7 +35,89 @@
   display: none;
 }
 
+.editor-tab-groups {
+  flex: 1;
+  display: flex;
+  width: 100%;
+  min-width: 0;
+}
+
+.panel--editor:has(> .editor-drop-edge) > .editor-chrome {
+  z-index: 12;
+}
+
+.editor-drop-edge {
+  position: absolute;
+  inset-block: 8px;
+  right: 8px;
+  z-index: 11;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 22%;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
+  border: 1px dashed var(--accent);
+  border-radius: 6px;
+}
+
+.editor-drop-edge > span:first-child {
+  font-size: 32px;
+  line-height: 1;
+}
+
+.editor-split-resize {
+  position: absolute !important;
+  inset: 0;
+  z-index: 10;
+  pointer-events: none;
+}
+
+.editor-split-handle {
+  pointer-events: auto;
+  width: 5px;
+  min-width: 5px;
+}
+
+.editor-view-slot {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+
+.editor-view-slot[hidden] {
+  display: none;
+}
+
+.editor-stack--split .editor-view-slot:not([hidden]) {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  box-sizing: border-box;
+}
+
+.panel--editor-split .panel-header--editor {
+  padding: 0;
+  gap: 0;
+}
+
+.panel--editor-split .panel-header--editor:has(> .action-button--icon) .editor-tabs:last-child {
+  box-sizing: border-box;
+  padding-right: 44px;
+}
+
+.panel--editor-split .panel-header--editor > .action-button--icon {
+  position: absolute;
+  right: 0;
+  top: 0;
+}
+
 .editor-tab {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -49,6 +131,21 @@
   border-bottom: none;
   background: transparent;
 }
+
+.editor-tab.is-drop-before::before,
+.editor-tab.is-drop-after::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  width: 3px;
+  background: var(--accent);
+  pointer-events: none;
+  z-index: 1;
+}
+
+.editor-tab.is-drop-before::before { left: 0; }
+.editor-tab.is-drop-after::after { right: 0; }
 
 .editor-tab.is-preview {
   background: rgba(78, 74, 84, 0.04);
@@ -94,6 +191,10 @@
 
 .tab-label {
   min-width: 0;
+}
+
+.tab-chat-icon {
+  flex-shrink: 0;
 }
 
 .editor-tab.is-preview .tab-button {
@@ -143,18 +244,15 @@
   position: relative;
 }
 
-.panel--editor .panel-body,
+.panel--editor .panel-body:not(.chat-panel-body),
 .panel--editor .panel-body--editor {
   position: relative;
-  padding: 12px var(--editor-inline-padding);
   overflow: hidden;
-}
-
-.panel--editor .panel-body--editor:has(.editor-surface.is-active) {
-  padding-right: 4px;
+  padding: 0;
 }
 
 .editor-toolbar-shell {
+  flex-shrink: 0;
   position: relative;
   z-index: 9;
   display: flex;
@@ -166,6 +264,7 @@
 }
 
 .editor-toolbar-scroll {
+  min-width: 0;
   width: 100%;
   height: calc(var(--panel-chrome-height) - 1px);
   overflow-x: auto;
@@ -213,11 +312,6 @@
   min-height: 0;
   flex-direction: column;
   background: #fff;
-}
-
-.panel--editor .panel-body--pdf {
-  padding: 0;
-  gap: 0;
 }
 
 .pdf-viewer-surface.is-hidden {
@@ -1509,7 +1603,7 @@
   min-width: 0;
   min-height: 0;
   height: 100%;
-  padding-right: calc(var(--editor-inline-padding) - 4px);
+  padding: 12px var(--editor-inline-padding);
   overflow: auto;
   overscroll-behavior-y: none;
   position: relative;
@@ -2269,4 +2363,8 @@
 
 .editor-confirm-actions button.is-secondary {
   background: #fff7ed;
+}
+
+.editor-view-slot > .panel--chat {
+  flex: 1;
 }

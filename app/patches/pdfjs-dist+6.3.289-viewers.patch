@@ -1,0 +1,62 @@
+diff --git a/node_modules/pdfjs-dist/build/pdf.mjs b/node_modules/pdfjs-dist/build/pdf.mjs
+--- a/node_modules/pdfjs-dist/build/pdf.mjs
++++ b/node_modules/pdfjs-dist/build/pdf.mjs
+@@ -3047,8 +3047,11 @@
+     if (!boxes) {
+       return;
+     }
++    const layer = this.#getLayerForTextLayer(textLayer);
++    if (!layer) {
++      return;
++    }
+     selection.empty();
+-    const layer = this.#getLayerForTextLayer(textLayer);
+     const isNoneMode = this.#mode === AnnotationEditorType.NONE;
+     const callback = () => {
+       const editor = layer?.createAndAddNewEditor({
+@@ -3145,7 +3148,7 @@
+     }
+     const anchorElement = this.#getAnchorElementForSelection(selection);
+     const textLayer = anchorElement.closest(".textLayer");
+-    if (!textLayer) {
++    if (!this.#container.contains(textLayer)) {
+       if (this.#selectedTextNode) {
+         this.#floatingToolbar?.hide();
+         this.#selectedTextNode = null;
+@@ -3337,6 +3340,9 @@
+     }
+   }
+   copy(event) {
++    if (!this.#container.contains(document.activeElement)) {
++      return;
++    }
+     event.preventDefault();
+     this.#activeEditor?.commitOrRemove();
+     if (!this.hasSelection) {
+@@ -3355,10 +3361,16 @@
+     event.clipboardData.setData("application/pdfjs", JSON.stringify(editors));
+   }
+   cut(event) {
++    if (!this.#container.contains(document.activeElement)) {
++      return;
++    }
+     this.copy(event);
+     this.delete();
+   }
+   async paste(event) {
++    if (!this.#container.contains(document.activeElement)) {
++      return;
++    }
+     event.preventDefault();
+     const {
+       clipboardData
+@@ -3416,6 +3428,9 @@
+     }
+   }
+   keydown(event) {
++    if (!this.#container.contains(document.activeElement)) {
++      return;
++    }
+     if (!this.isShiftKeyDown && event.key === "Shift") {
+       this.isShiftKeyDown = true;
+     }

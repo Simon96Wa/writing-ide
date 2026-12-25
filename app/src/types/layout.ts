@@ -15,6 +15,41 @@ export const WORKSPACE_ROOT_KEY = 'ai-writing-ide:workspace-root'
 export const FILE_ENTRIES_KEY = 'ai-writing-ide:file-entries'
 export const OPEN_TABS_KEY = 'ai-writing-ide:open-tabs'
 export const ACTIVE_TAB_KEY = 'ai-writing-ide:active-tab'
+export const EDITOR_SPLIT_KEY = 'ai-writing-ide:editor-split'
+
+export type EditorSplitLayout = {
+  chatOpen?: boolean
+  tabOrder?: string[]
+  rightTabIds: string[]
+  leftActiveTabId: string | null
+  rightActiveTabId: string | null
+  leftWidth: number
+}
+
+export const loadEditorSplit = (): EditorSplitLayout => {
+  const fallback: EditorSplitLayout = { rightTabIds: [], leftActiveTabId: null, rightActiveTabId: null, leftWidth: 50 }
+  try {
+    const stored: Partial<EditorSplitLayout> = JSON.parse(localStorage.getItem(EDITOR_SPLIT_KEY) ?? 'null') ?? {}
+    return {
+      chatOpen: typeof stored.chatOpen === 'boolean' ? stored.chatOpen : undefined,
+      tabOrder: Array.isArray(stored.tabOrder) ? stored.tabOrder.filter((id): id is string => typeof id === 'string') : [],
+      rightTabIds: Array.isArray(stored.rightTabIds) ? stored.rightTabIds.filter((id): id is string => typeof id === 'string') : [],
+      leftActiveTabId: typeof stored.leftActiveTabId === 'string' ? stored.leftActiveTabId : null,
+      rightActiveTabId: typeof stored.rightActiveTabId === 'string' ? stored.rightActiveTabId : null,
+      leftWidth: typeof stored.leftWidth === 'number' && stored.leftWidth >= 15 && stored.leftWidth <= 85 ? stored.leftWidth : 50,
+    }
+  } catch {
+    return fallback
+  }
+}
+
+export const saveEditorSplit = (layout: EditorSplitLayout) => {
+  try {
+    localStorage.setItem(EDITOR_SPLIT_KEY, JSON.stringify(layout))
+  } catch {
+    // Storage may be unavailable; the current workspace remains usable.
+  }
+}
 
 export const normalizeLayout = (layout: Partial<PanelLayout>): PanelLayout => ({
   explorer:

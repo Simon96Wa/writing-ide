@@ -212,21 +212,6 @@
   box-sizing: border-box;
 }
 
-.workspace-chat-toggle {
-  position: absolute;
-  top: 0;
-  right: 10px;
-  z-index: 12;
-  display: flex;
-  align-items: center;
-  min-height: var(--chrome-h);
-}
-
-.workspace-chat-toggle .action-button svg {
-  width: 18px;
-  height: 18px;
-}
-
 .app-unsaved-workspace-dialog {
   width: min(100%, 420px);
 }
