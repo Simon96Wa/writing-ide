@@ -1774,8 +1774,7 @@ export function PdfViewerTab({
         const surface = surfaceRef.current
         const isReaderFocused = activeElement instanceof Node && Boolean(surface?.contains(activeElement))
         const isReaderTarget = event.target instanceof Node && Boolean(surface?.contains(event.target))
-        const isBrowserBodyFocused = activeElement === document.body
-        if (!isReaderFocused && !isReaderTarget && !isBrowserBodyFocused) return
+        if (!isReaderFocused && !isReaderTarget) return
         if (isHighlightColorMenuOpen || isInkColorMenuOpen || isTextMenuOpen) {
           event.preventDefault()
           setIsHighlightColorMenuOpen(false)
@@ -2162,6 +2161,14 @@ export function PdfViewerTab({
         className="pdf-viewer-pages"
         tabIndex={-1}
         aria-label={`PDF reader for ${tab.name}`}
+        onPointerDownCapture={() => {
+          // PDF.js shares editor defaults across viewers. Restore this tab's
+          // defaults before drawing, without restyling a selected annotation.
+          if (annotationUiManagerRef.current?.hasSelection) return
+          if (isHighlightActive) applyAnnotationToolParams({ toolMode: 'highlight', color: highlightColor })
+          if (isDrawActive) applyAnnotationToolParams({ toolMode: 'ink', color: inkColor, thickness: inkThickness })
+          if (isTextActive) applyAnnotationToolParams({ toolMode: 'text', color: textColor, size: textSize })
+        }}
         onPointerMove={(event) => {
           if (!isReadingGuideVisible) return
           const bounds = event.currentTarget.getBoundingClientRect()

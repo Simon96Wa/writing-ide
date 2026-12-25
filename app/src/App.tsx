@@ -699,6 +699,7 @@ function App({
   const [immediateSelection, setImmediateSelection] = useState<ImmediateSelection | null>(null)
   const [immediateSendNotice, setImmediateSendNotice] = useState<string | null>(null)
   const openTabsRef = useRef(openTabs)
+  const selectionAfterCloseRef = useRef<((closing: ReadonlySet<string>) => string | null) | null>(null)
   const saveTimersRef = useRef(new Map<string, ReturnType<typeof setTimeout>>())
   const saveErrorTimersRef = useRef(new Map<string, ReturnType<typeof setTimeout>>())
   const attachmentErrorDismissalTimersRef = useRef(new Map<string, number>())
@@ -2615,25 +2616,14 @@ function App({
   const cleanupDeletedWorkspaceState = useCallback((deletedNode: TreeNode) => {
     const deletedNodeIds = new Set(collectNodeIds(deletedNode))
     const deletedDocumentIds = collectDocumentIds(deletedNode)
-    const isDeletedDocument = (documentId: string) => (
-      deletedNodeIds.has(documentId) || deletedDocumentIds.has(documentId)
-    )
-    new Set([...deletedNodeIds, ...deletedDocumentIds]).forEach(clearSaveError)
-
-    updateOpenTabs((prev) => {
-      const nextTabs = prev.filter((tab) => !isDeletedDocument(tab.id))
-      setActiveTabId((prevActiveTabId) => {
-        if (prevActiveTabId && !isDeletedDocument(prevActiveTabId)) {
-          return prevActiveTabId
-        }
-
-        return nextTabs[0]?.id ?? null
-      })
-      return nextTabs
-    })
+    const closing = new Set([...deletedNodeIds, ...deletedDocumentIds])
+    closing.forEach(clearSaveError)
+    const successor = selectionAfterCloseRef.current?.(closing)
+    updateOpenTabs((prev) => prev.filter((tab) => !closing.has(tab.id)))
+    setActiveTabId((id) => id && closing.has(id) ? successor ?? null : id)
 
     setCheckedFiles((prev) => (
-      new Set(Array.from(prev).filter((id) => !isDeletedDocument(id)))
+      new Set(Array.from(prev).filter((id) => !closing.has(id)))
     ))
   }, [clearSaveError, updateOpenTabs])
 
@@ -2706,11 +2696,9 @@ function App({
     void deleteExplorerNode(pendingExplorerDeleteRequest.node)
   }, [deleteExplorerNode, pendingExplorerDeleteRequest])
 
-  const closeTabs = useCallback((
-    tabIds: string[],
-    options?: { nextActiveTabId?: string | null },
-  ) => {
+  const closeTabs = useCallback((tabIds: string[]) => {
     const closeTabIds = new Set(tabIds)
+    const successor = selectionAfterCloseRef.current?.(closeTabIds)
     const closingDocumentIds = new Set(
       openTabsRef.current
         .filter((tab) => closeTabIds.has(tab.id))
@@ -2737,19 +2725,7 @@ function App({
         }
       })
 
-      setActiveTabId((prevActive) => {
-        const preferredTabId = options?.nextActiveTabId ?? null
-
-        if (preferredTabId && nextTabs.some((tab) => tab.id === preferredTabId)) {
-          return preferredTabId
-        }
-
-        if (prevActive && !closeTabIds.has(prevActive)) {
-          return prevActive
-        }
-
-        return nextTabs[0]?.id ?? null
-      })
+      setActiveTabId((id) => id && closeTabIds.has(id) ? successor ?? nextTabs[0]?.id ?? null : id)
 
       return nextTabs
     })
@@ -2824,13 +2800,7 @@ function App({
 
   const requestCloseTabs = useCallback((
     tabIds: string[],
-    {
-      action,
-      nextActiveTabId = null,
-    }: {
-      action: Extract<DocumentDepartureContext, { kind: 'close-tabs' }>['action']
-      nextActiveTabId?: string | null
-    },
+    action: Extract<DocumentDepartureContext, { kind: 'close-tabs' }>['action'],
   ) => {
     const requestedTabs = Array.from(
       new Map(
@@ -2846,21 +2816,17 @@ function App({
     }
 
     const requestedTabIds = requestedTabs.map((tab) => tab.id)
-    const resolvedNextActiveTabId =
-      nextActiveTabId && requestedTabs.some((tab) => tab.id === nextActiveTabId)
-        ? nextActiveTabId
-        : null
 
     setTabWarning(null)
     void getDocumentDepartureController().request({
       affectedTabIds: requestedTabIds,
       context: { kind: 'close-tabs', action },
-      onContinue: () => closeTabs(requestedTabIds, { nextActiveTabId: resolvedNextActiveTabId }),
+      onContinue: () => closeTabs(requestedTabIds),
     })
   }, [closeTabs, getDocumentDepartureController])
 
   const handleRequestCloseTab = useCallback((tabId: string) => {
-    requestCloseTabs([tabId], { action: 'close-tab' })
+    requestCloseTabs([tabId], 'close-tab')
   }, [requestCloseTabs])
 
   const handleRequestCloseOtherTabs = useCallback((tabId: string) => {
@@ -2868,19 +2834,13 @@ function App({
       .filter((tab) => tab.id !== tabId)
       .map((tab) => tab.id)
 
-    requestCloseTabs(otherTabIds, {
-      action: 'close-others',
-      nextActiveTabId: tabId,
-    })
+    requestCloseTabs(otherTabIds, 'close-others')
   }, [requestCloseTabs])
 
   const handleRequestCloseAllTabs = useCallback(() => {
     requestCloseTabs(
       openTabsRef.current.map((tab) => tab.id),
-      {
-        action: 'close-all',
-        nextActiveTabId: null,
-      },
+      'close-all',
     )
   }, [requestCloseTabs])
 
@@ -3023,14 +2983,18 @@ function App({
       setPendingChatAttachments([])
     }
     setChatOpen(false)
-    if (activeTabId === chatTab.id) setActiveTabId(activeTab?.id ?? openTabsRef.current[0]?.id ?? null)
+    if (activeTabId === chatTab.id) setActiveTabId(selectionAfterCloseRef.current?.(new Set([chatTab.id])) ?? null)
     return true
   }
 
-  const handleMenuTogglePanel = useCallback((panelId: PanelId) => {
+  const handleMenuTogglePanel = (panelId: PanelId) => {
     setIsAssistantSettingsOpen(false)
+    if (panelId === 'chat' && chatOpen) {
+      closeChat()
+      return
+    }
     handleTogglePanel(panelId)
-  }, [handleTogglePanel])
+  }
 
   const handleOpenPromptBuilder = useCallback(() => {
     setIsAssistantSettingsOpen(false)
@@ -3446,7 +3410,7 @@ function App({
                 panelRef={editorPanelRef}
               >
                 <EditorPanel
-                  onOpenChat={() => handleMenuTogglePanel('chat')}
+                  selectionAfterCloseRef={selectionAfterCloseRef}
                   onCloseChat={closeChat}
                   chatView={chatOpen && (
                     <ChatPanel

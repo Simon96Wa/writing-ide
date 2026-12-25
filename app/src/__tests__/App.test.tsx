@@ -256,7 +256,7 @@ describe('App composition seam', () => {
     suggestionStore.reset()
   })
 
-  it('moves one Chat tab and activates it in place from either entry point', async () => {
+  it('toggles the Chat from the menu and restores its default group', async () => {
     renderRealEditor.current = true
     const { workspaceFileAccess } = createWorkspaceAccess()
     localStorage.setItem(OPEN_TABS_KEY, JSON.stringify([{ id: 'project/draft.md', name: 'draft.md', isPinned: true }]))
@@ -268,17 +268,40 @@ describe('App composition seam', () => {
     await user.click(screen.getByRole('menuitem', { name: 'Move to other group' }))
     await user.click(screen.getByRole('tab', { name: 'draft.md' }))
     await user.click(screen.getByRole('button', { name: 'Chat' }))
-    await user.click(screen.getByRole('button', { name: 'Open Chat' }))
+    expect(screen.queryByRole('tab', { name: 'Chat' })).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Chat' }))
     expect(screen.getByRole('tab', { name: 'Chat' })).toHaveAttribute('aria-selected', 'true')
-    expect(screen.getByRole('tablist', { name: 'Open tabs' })).toBeVisible()
+    expect(screen.getByRole('tablist', { name: 'Right group tabs' })).toBeVisible()
     view.unmount()
     render(<App workspaceFileAccess={workspaceFileAccess} />)
     await screen.findByRole('tab', { name: 'draft.md' })
-    expect(screen.getByRole('tablist', { name: 'Open tabs' })).toBeVisible()
+    expect(screen.getByRole('tablist', { name: 'Right group tabs' })).toBeVisible()
     await user.click(screen.getByRole('button', { name: 'Close Chat' }))
     expect(screen.queryByRole('tab', { name: 'Chat' })).toBeNull()
-    await user.click(screen.getByRole('button', { name: 'Open Chat' }))
+    await user.click(screen.getByRole('button', { name: 'Chat' }))
     expect(screen.getByRole('tab', { name: 'Chat' }).closest('[role="tablist"]')).toHaveAccessibleName('Right group tabs')
+  })
+
+  it('selects the previous tab in display order when closing Chat and documents in a split', async () => {
+    renderRealEditor.current = true
+    const { workspaceFileAccess } = createWorkspaceAccess()
+    const ids = ['draft', 'notes', 'outline'].map((name) => `project/${name}.md`)
+    localStorage.setItem(OPEN_TABS_KEY, JSON.stringify(ids.map((id) => ({ id, name: id.slice(8), isPinned: true }))))
+    localStorage.setItem(EDITOR_SPLIT_KEY, JSON.stringify({
+      chatOpen: true,
+      tabOrder: [ids[0], ids[2], ids[1], 'writingi:chat'],
+      rightTabIds: [ids[1], ids[2], 'writingi:chat'],
+    }))
+    const user = userEvent.setup()
+    render(<App workspaceFileAccess={workspaceFileAccess} />)
+    await screen.findByRole('tab', { name: 'outline.md' })
+    await user.click(screen.getByRole('tab', { name: 'Chat' }))
+    await user.click(screen.getByRole('button', { name: 'Close Chat' }))
+    expect(screen.getByRole('tab', { name: 'notes.md' })).toHaveAttribute('aria-selected', 'true')
+    await user.click(screen.getByRole('button', { name: 'Close notes.md' }))
+    expect(screen.getByRole('tab', { name: 'outline.md' })).toHaveAttribute('aria-selected', 'true')
+    await user.click(screen.getByRole('button', { name: 'Close outline.md' }))
+    expect(screen.getByRole('tab', { name: 'draft.md' })).toHaveAttribute('aria-selected', 'true')
   })
 
   it('restores valid documents in both groups while offline when another document is unavailable', async () => {

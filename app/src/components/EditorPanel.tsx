@@ -1,4 +1,4 @@
-import { forwardRef, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FocusEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FocusEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import { Extension, type JSONContent } from '@tiptap/core'
 import { EditorContent, useEditor, useEditorState, type Editor } from '@tiptap/react'
 import { BubbleMenu } from '@tiptap/react/menus'
@@ -76,7 +76,10 @@ type TabEditorProps = {
   sendSelectionsImmediately?: boolean
   onSelectModel: (modelId: string) => void
   onOpenSettings?: () => void
-  onEditorMount: (tabId: string, editor: Editor | null) => void
+  panelSize: number
+  saveStatus?: EditorToolbarProps['saveStatus']
+  onRetrySave: EditorToolbarProps['onRetrySave']
+  onToggleAiFeatures: () => void
 }
 
 type SuggestionCardInteraction =
@@ -189,6 +192,11 @@ function EditorTabButton({ tab, isActive, onClick, onDoubleClick, onKeyDown }: E
       onKeyDown={onKeyDown}
     >
       {tab.isDirty && <span className="tab-dirty" aria-hidden="true" />}
+      {tab === chatTab && (
+        <svg className="tab-chat-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+          <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+        </svg>
+      )}
       <span ref={elementRef} className="tab-label">{displayName}</span>
     </button>
   )
@@ -1427,7 +1435,10 @@ const TabEditor = ({
   sendSelectionsImmediately = false,
   onSelectModel,
   onOpenSettings,
-  onEditorMount,
+  panelSize,
+  saveStatus,
+  onRetrySave,
+  onToggleAiFeatures,
 }: TabEditorProps) => {
   const isActiveRef = useRef(isActive)
   const handledSelectionNavigationRef = useRef<string | null>(null)
@@ -1620,13 +1631,6 @@ const TabEditor = ({
   useEffect(() => {
     editorRef.current = editor ?? null
   }, [editor])
-
-  useEffect(() => {
-    onEditorMount(tab.id, editor ?? null)
-    return () => {
-      onEditorMount(tab.id, null)
-    }
-  }, [editor, onEditorMount, tab.id])
 
   useEffect(() => () => {
     requestAbortControllersRef.current.forEach((controller) => controller.abort())
@@ -1978,6 +1982,21 @@ const TabEditor = ({
     return null
   }
 
+  const handleAcceptAll = () => {
+    if (isReadOnly || !suggestions.length) return
+    const result = applySuggestionChanges(editor, suggestions)
+    suggestionStore.removeSuggestions(result.appliedIds)
+    suggestionStore.discardSuggestions(result.droppedIds)
+    if (result.warning) suggestionStore.setWarning(result.warning)
+    else suggestionStore.clearWarning()
+  }
+
+  const handleRejectAll = () => {
+    if (isReadOnly || !suggestions.length) return
+    suggestionStore.removeSuggestions(suggestions.map((suggestion) => suggestion.id))
+    suggestionStore.clearWarning()
+  }
+
   const readingTimeMinutes = wordCount === 0 ? 0 : Math.ceil(wordCount / 200)
 
   const setWarningFromResult = (warning: string | null) => {
@@ -2291,6 +2310,20 @@ const TabEditor = ({
     : { hasPrevious: false, hasNext: false }
 
   return (
+    <>
+      <EditorToolbar
+        editor={editor}
+        activeTab={tab}
+        isReadOnly={isReadOnly}
+        panelSize={panelSize}
+        suggestionActionCount={suggestions.length}
+        onAcceptAll={handleAcceptAll}
+        onRejectAll={handleRejectAll}
+        saveStatus={saveStatus}
+        onRetrySave={onRetrySave}
+        isAiFeaturesEnabled={isAiFeaturesEnabled}
+        onToggleAiFeatures={onToggleAiFeatures}
+      />
     <div
       ref={surfaceRef}
       className={`editor-surface ${isActive ? 'is-active' : 'is-hidden'}`}
@@ -2475,12 +2508,24 @@ const TabEditor = ({
         </div>
       ) : null}
     </div>
+    </>
   )
 }
 
+function selectGroupTab(tabs: OpenTab[], activeId: string | null, previousId: string | null, order: string[]) {
+  if (tabs.some((tab) => tab.id === activeId)) return activeId
+  if (previousId) {
+    if (tabs.some((tab) => tab.id === previousId)) return previousId
+    for (let index = order.indexOf(previousId) - 1; index >= 0; index--) {
+      if (tabs.some((tab) => tab.id === order[index])) return order[index]
+    }
+  }
+  return tabs[0]?.id ?? null
+}
+
 type EditorPanelProps = {
+  selectionAfterCloseRef?: React.Ref<(closing: ReadonlySet<string>) => string | null>
   chatView?: ReactNode
-  onOpenChat?: () => void
   onCloseChat?: () => boolean
   openTabs: OpenTab[]
   activeTabId: string | null
@@ -2597,8 +2642,8 @@ export function EditorConfirmDialog({
 }
 
 export function EditorPanel({
+  selectionAfterCloseRef,
   chatView,
-  onOpenChat,
   onCloseChat,
   openTabs: documents,
   activeTabId,
@@ -2653,7 +2698,7 @@ export function EditorPanel({
   onSelectModel = () => undefined,
   onOpenSettings,
 }: EditorPanelProps) {
-  const editorMapRef = useRef(new Map<string, Editor>())
+
   const panelRef = useRef<HTMLElement | null>(null)
   const splitGroupRef = useRef<GroupImperativeHandle | null>(null)
   const previousSplitResetVersion = useRef(splitResetVersion)
@@ -2667,10 +2712,12 @@ export function EditorPanel({
     if (source.kind === 'editor-selection' && source.passage) return { editorSelection: { passage: source.passage, requestId } }
     return null
   }, [sourceNavigation])
-  const [activeEditor, setActiveEditor] = useState<Editor | null>(null)
+
   const [tabContextMenu, setTabContextMenu] = useState<TabContextMenuState | null>(null)
   const [draggedTabId, setDraggedTabId] = useState<string | null>(null)
+  const [tabDrop, setTabDrop] = useState<{ id: string; after: boolean } | null>(null)
   const [initialSplit] = useState(() => persistSplitLayout ? loadEditorSplit() : null)
+  const [tabOrder, setTabOrder] = useState<string[]>(initialSplit?.tabOrder ?? [])
   const [rightTabIds, setRightTabIds] = useState<string[]>(initialSplit?.rightTabIds ?? [])
   const [leftActiveTabId, setLeftActiveTabId] = useState<string | null>(initialSplit?.leftActiveTabId ?? activeTabId)
   const [rightActiveTabId, setRightActiveTabId] = useState<string | null>(initialSplit?.rightActiveTabId ?? null)
@@ -2678,14 +2725,31 @@ export function EditorPanel({
   const [savedSplitWidth, setSavedSplitWidth] = useState(initialSplit?.leftWidth ?? 50)
   const previousPersistenceScope = useRef(persistSplitLayout)
   const hasChat = Boolean(chatView)
-  const openTabs = useMemo(() => hasChat ? [...documents, chatTab] : documents, [documents, hasChat])
+  const [hadChat, setHadChat] = useState(initialSplit?.chatOpen ?? false)
+  // Assign the new Chat before remembering the active tab of either group.
+  if (hasChat !== hadChat && !isInitialWorkspaceRestorePending) {
+    setHadChat(hasChat)
+    if (hasChat && !rightTabIds.includes(chatTab.id)) setRightTabIds([...rightTabIds, chatTab.id])
+  }
+  // Keep mounted views in document order when the tab strip is rearranged.
+  const views = useMemo(() => hasChat ? [...documents, chatTab] : documents, [documents, hasChat])
+  const openTabs = useMemo(() => {
+    const order = new Map(tabOrder.map((id, index) => [restoredDocumentIds?.[id] ?? id, index]))
+    return [...views].sort((a, b) => (order.get(a.id) ?? Infinity) - (order.get(b.id) ?? Infinity))
+  }, [views, tabOrder, restoredDocumentIds])
   const selectedTabId = openTabs.some((tab) => tab.id === activeTabId) ? activeTabId : openTabs[0]?.id
-  const hadChat = useRef(initialSplit?.chatOpen ?? false)
   const rightTabs = openTabs.filter((tab) => rightTabIds.includes(tab.id))
   const leftTabs = openTabs.filter((tab) => !rightTabIds.includes(tab.id))
   const split = rightTabs.length > 0 && leftTabs.length > 0
-  const selectedLeft = leftTabs.some((tab) => tab.id === activeTabId) ? activeTabId : leftTabs.some((tab) => tab.id === leftActiveTabId) ? leftActiveTabId : leftTabs[0]?.id ?? null
-  const selectedRight = rightTabs.some((tab) => tab.id === activeTabId) ? activeTabId : rightTabs.some((tab) => tab.id === rightActiveTabId) ? rightActiveTabId : rightTabs[0]?.id ?? null
+  const selectedLeft = selectGroupTab(leftTabs, activeTabId, leftActiveTabId, tabOrder)
+  const selectedRight = selectGroupTab(rightTabs, activeTabId, rightActiveTabId, tabOrder)
+  useImperativeHandle(selectionAfterCloseRef, () => (closing) => {
+    const activeRight = rightTabIds.includes(activeTabId ?? '')
+    const remaining = (activeRight ? rightTabs : leftTabs).filter((tab) => !closing.has(tab.id))
+    const other = (activeRight ? leftTabs : rightTabs).filter((tab) => !closing.has(tab.id))
+    return selectGroupTab(remaining, activeTabId, activeTabId, tabOrder)
+      ?? selectGroupTab(other, null, activeRight ? selectedLeft : selectedRight, tabOrder)
+  })
   useLayoutEffect(() => {
     const tabId = focusTabAfterMoveRef.current
     if (!tabId) return
@@ -2704,7 +2768,7 @@ export function EditorPanel({
     const target = buttons.find((button) => button.dataset.tabId === activeTabId) ?? buttons[0] ?? panelRef.current
     target?.focus()
   }, [openTabs, activeTabId])
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!restoredDocumentIds) return
     setRightTabIds((ids) => ids.map((id) => restoredDocumentIds[id] ?? id))
     setLeftActiveTabId((id) => id ? restoredDocumentIds[id] ?? id : null)
@@ -2719,26 +2783,29 @@ export function EditorPanel({
     if (hasChat) setRightTabIds([chatTab.id])
   }, [splitResetVersion, hasChat])
   useEffect(() => {
-    if (!activeTabId) return
-    if (rightTabIds.includes(activeTabId)) setRightActiveTabId(activeTabId)
-    else setLeftActiveTabId(activeTabId)
-  }, [activeTabId, rightTabIds])
-  useEffect(() => {
     if (isInitialWorkspaceRestorePending) return
-    const openingChat = hasChat && !hadChat.current
-    hadChat.current = hasChat
+    setLeftActiveTabId(selectedLeft)
+    setRightActiveTabId(selectedRight)
+  }, [isInitialWorkspaceRestorePending, selectedLeft, selectedRight])
+  useLayoutEffect(() => {
+    if (isInitialWorkspaceRestorePending) return
     setRightTabIds((ids) => {
       const current = ids.filter((id) => openTabs.some((tab) => tab.id === id))
-      if (openingChat) return [...current.filter((id) => id !== chatTab.id), chatTab.id]
       // A lone Chat keeps its default side for the first Document.
-      const normalized = current.length === openTabs.length && !(hasChat && openTabs.length === 1) ? [] : current
-      return normalized.length === ids.length ? ids : normalized
+      if (current.length === openTabs.length && documents.length) return []
+      return current.length === ids.length ? ids : current
     })
-  }, [isInitialWorkspaceRestorePending, openTabs, hasChat])
+  }, [isInitialWorkspaceRestorePending, openTabs, hasChat, documents.length])
+  useEffect(() => {
+    if (isInitialWorkspaceRestorePending) return
+    const ids = openTabs.map((tab) => tab.id)
+    setTabOrder((current) => current.length === ids.length && current.every((id, index) => id === ids[index]) ? current : ids)
+  }, [isInitialWorkspaceRestorePending, openTabs])
   useEffect(() => {
     if (previousPersistenceScope.current !== persistSplitLayout) {
       previousPersistenceScope.current = persistSplitLayout
       const restored = persistSplitLayout ? loadEditorSplit() : null
+      setTabOrder(restored?.tabOrder?.map((id) => restoredDocumentIds?.[id] ?? id) ?? [])
       setRightTabIds(restored?.rightTabIds.map((id) => restoredDocumentIds?.[id] ?? id) ?? [])
       setLeftActiveTabId(restored?.leftActiveTabId ? restoredDocumentIds?.[restored.leftActiveTabId] ?? restored.leftActiveTabId : activeTabId)
       setRightActiveTabId(restored?.rightActiveTabId ? restoredDocumentIds?.[restored.rightActiveTabId] ?? restored.rightActiveTabId : null)
@@ -2749,13 +2816,13 @@ export function EditorPanel({
     if (!persistSplitLayout || isInitialWorkspaceRestorePending) return
     saveEditorSplit({
       chatOpen: hasChat,
+      tabOrder: openTabs.map((tab) => tab.id),
       rightTabIds: rightTabIds.filter((id) => openTabs.some((tab) => tab.id === id)),
       leftActiveTabId: selectedLeft,
       rightActiveTabId: selectedRight,
       leftWidth: savedSplitWidth,
     })
   }, [persistSplitLayout, isInitialWorkspaceRestorePending, openTabs, rightTabIds, selectedLeft, selectedRight, savedSplitWidth, activeTabId, restoredDocumentIds, hasChat])
-  const suggestionState = useSyncExternalStore(suggestionStore.subscribe, suggestionStore.getState)
   const resolvedCloseConfirmState = closeConfirmState
     ?? (closeConfirmTab ? { action: 'close-tab' as const, tabs: [closeConfirmTab] } : null)
   const handleCancelClose = () => {
@@ -2772,56 +2839,11 @@ export function EditorPanel({
     ?? (closeConfirmTab && onSaveAndCloseTab
       ? () => onSaveAndCloseTab(closeConfirmTab.id)
       : () => undefined)
-  const activeTab = activeTabId ? openTabs.find((tab) => tab.id === activeTabId) ?? null : null
-  const activeTabSuggestions = activeTab ? getSuggestionsForTab(suggestionState, activeTab, { isActive: true }) : []
-  const activeTabEditor = activeTab?.kind === 'pdf'
-    ? null
-    : activeTab
-      ? editorMapRef.current.get(activeTab.id) ?? null
-      : null
-
-  const handleEditorMount = (tabId: string, editor: Editor | null) => {
-    if (editor) {
-      editorMapRef.current.set(tabId, editor)
-      if (tabId === activeTabId) {
-        setActiveEditor(editor)
-      }
-    } else {
-      editorMapRef.current.delete(tabId)
-      if (tabId === activeTabId) {
-        setActiveEditor(null)
-      }
-    }
-  }
-
-  // The editors for open text tabs stay mounted, so their instances are
-  // already available when a PDF tab is replaced by a text tab. Updating the
-  // toolbar state before paint prevents its fixed-height chrome from being
-  // inserted a frame later and shifting the document down.
-  useLayoutEffect(() => {
-    setActiveEditor(activeTabId ? editorMapRef.current.get(activeTabId) ?? null : null)
-  }, [activeTabId])
-
   useEffect(() => {
     if (tabContextMenu && !openTabs.some((tab) => tab.id === tabContextMenu.tabId)) {
       setTabContextMenu(null)
     }
   }, [openTabs, tabContextMenu])
-
-  const handleAcceptAll = () => {
-    if (isReadOnly || !activeEditor || !activeTabSuggestions.length) return
-    const result = applySuggestionChanges(activeEditor, activeTabSuggestions)
-    suggestionStore.removeSuggestions(result.appliedIds)
-    suggestionStore.discardSuggestions(result.droppedIds)
-    if (result.warning) suggestionStore.setWarning(result.warning)
-    else suggestionStore.clearWarning()
-  }
-
-  const handleRejectAll = () => {
-    if (isReadOnly || !activeTabSuggestions.length) return
-    suggestionStore.removeSuggestions(activeTabSuggestions.map((suggestion) => suggestion.id))
-    suggestionStore.clearWarning()
-  }
 
   const closeTabContextMenu = () => {
     setTabContextMenu(null)
@@ -2842,7 +2864,6 @@ export function EditorPanel({
   }
 
   const openTabContextMenu = (tabId: string, position: { x: number; y: number }, triggerElement: HTMLElement) => {
-    onSelectTab(tabId)
     setTabContextMenu({
       tabId,
       ...position,
@@ -2903,35 +2924,65 @@ export function EditorPanel({
     if (side === 'left') {
       const current = split ? rightTabIds : openTabs.map((tab) => tab.id)
       setRightTabIds(current.filter((id) => id !== tabId))
-      setLeftActiveTabId(tabId)
     } else {
       setRightTabIds((ids) => [...ids, tabId])
-      setRightActiveTabId(tabId)
     }
     onLockTab?.(tabId)
     onSelectTab(tabId)
     closeTabContextMenu()
   }
 
+  const reorderTab = (tabId: string, targetId: string, after: boolean) => {
+    if (tabId === targetId) return
+    const ids = openTabs.map((tab) => tab.id).filter((id) => id !== tabId)
+    const targetIndex = ids.indexOf(targetId)
+    if (targetIndex < 0) return
+    ids.splice(targetIndex + (after ? 1 : 0), 0, tabId)
+    setTabOrder(ids)
+  }
+
   const dropTarget = (side: 'left' | 'right'): React.HTMLAttributes<HTMLDivElement> => {
     if (!draggedTabId || !openTabs.some((tab) => tab.id === draggedTabId)) return {}
-    if (split && rightTabIds.includes(draggedTabId) === (side === 'right')) return {}
+    const targetTabs = side === 'right' ? rightTabs : leftTabs
+    const lastTab = targetTabs.at(-1)
     return {
-      onDragOver: (event) => event.preventDefault(),
+      onDragOver: (event) => {
+        event.preventDefault()
+        if (lastTab && lastTab.id !== draggedTabId) setTabDrop({ id: lastTab.id, after: true })
+      },
+      onDragLeave: () => setTabDrop(null),
       onDrop: (event) => {
         event.preventDefault()
+        if (lastTab) reorderTab(draggedTabId, lastTab.id, true)
+        setTabDrop(null)
         setDraggedTabId(null)
-        moveTab(draggedTabId, side)
+        if (!targetTabs.some((tab) => tab.id === draggedTabId)) moveTab(draggedTabId, side)
       },
     }
   }
 
   const contextMenuTab = openTabs.find((tab) => tab.id === tabContextMenu?.tabId)
+  const contextGroupTabs = !split ? openTabs : rightTabIds.includes(tabContextMenu?.tabId ?? '') ? rightTabs : leftTabs
+  const contextTabIndex = contextGroupTabs.findIndex((tab) => tab.id === tabContextMenu?.tabId)
   const tabContextMenuActions: ContextMenuAction[] = tabContextMenu
     ? [
       { id: 'close', label: 'Close', onSelect: () => handleTabClose(tabContextMenu.tabId) },
       { id: 'close-others', label: 'Close Others', onSelect: () => handleCloseOthers(tabContextMenu.tabId) },
       { id: 'close-all', label: 'Close All', onSelect: () => handleCloseAll(tabContextMenu.tabId) },
+      ...(contextTabIndex > 0 ? [{
+        id: 'move-left', label: 'Move left', onSelect: () => {
+          focusTabAfterMoveRef.current = tabContextMenu.tabId
+          reorderTab(tabContextMenu.tabId, contextGroupTabs[contextTabIndex - 1].id, false)
+          closeTabContextMenu()
+        },
+      }] : []),
+      ...(contextTabIndex >= 0 && contextTabIndex < contextGroupTabs.length - 1 ? [{
+        id: 'move-right', label: 'Move right', onSelect: () => {
+          focusTabAfterMoveRef.current = tabContextMenu.tabId
+          reorderTab(tabContextMenu.tabId, contextGroupTabs[contextTabIndex + 1].id, true)
+          closeTabContextMenu()
+        },
+      }] : []),
       ...(openTabs.length > 1 ? [{
         id: 'move-group',
         label: split ? 'Move to other group' : 'Move to new group',
@@ -2961,15 +3012,15 @@ export function EditorPanel({
       data-panel-size={panelSize}
       aria-busy={isInitialWorkspaceRestorePending ? 'true' : 'false'}
     >
-      {draggedTabId && !split && (['left', 'right'] as const).map((side) => (
+      {draggedTabId && !split && (
         <div
-          key={side}
-          className={`editor-drop-edge editor-drop-edge--${side}`}
-          {...dropTarget(side)}
+          className="editor-drop-edge"
+          {...dropTarget('right')}
         >
-          Split {side}
+          <span aria-hidden="true">+</span>
+          <span>Split right</span>
         </div>
-      ))}
+      )}
       {split ? (
         <Group
           className="editor-split-resize"
@@ -2999,8 +3050,13 @@ export function EditorPanel({
               className="editor-tabs"
               role="tablist"
               aria-label={split ? (groupIndex === 0 ? 'Left group tabs' : 'Right group tabs') : 'Open tabs'}
-              style={split ? { flex: `0 0 ${groupIndex === 0 ? splitWidth : 100 - splitWidth}%` } : undefined}
-              {...(split && dropTarget(groupIndex === 0 ? 'left' : 'right'))}
+              style={split ? {
+                flex: groupIndex === 0
+                  ? `0 0 calc(${splitWidth}% - ${5 * splitWidth / 100}px)`
+                  : `0 0 calc(${100 - splitWidth}% - ${5 * (100 - splitWidth) / 100}px)`,
+                marginLeft: groupIndex === 1 ? 5 : undefined,
+              } : undefined}
+              {...dropTarget(groupIndex === 0 ? 'left' : 'right')}
             >
               {tabs.map((tab) => {
                 const isActive = split ? tab.id === (groupIndex === 0 ? selectedLeft : selectedRight) : tab.id === selectedTabId
@@ -3008,14 +3064,39 @@ export function EditorPanel({
                 return (
                   <div
                     key={tab.id}
-                    className={`editor-tab ${isActive ? 'is-active' : ''} ${isPreview ? 'is-preview' : 'is-locked'}`}
+                    className={`editor-tab ${isActive ? 'is-active' : ''} ${isPreview ? 'is-preview' : 'is-locked'}${tabDrop?.id === tab.id ? (tabDrop.after ? ' is-drop-after' : ' is-drop-before') : ''}`}
                     data-tab-state={isPreview ? 'preview' : 'locked'}
                     draggable={openTabs.length > 1}
                     onDragStart={(event) => {
                       event.dataTransfer.effectAllowed = 'move'
                       setDraggedTabId(tab.id)
                     }}
-                    onDragEnd={() => setDraggedTabId(null)}
+                    onDragEnd={() => { setDraggedTabId(null); setTabDrop(null) }}
+                    onDragOver={(event) => {
+                      if (!draggedTabId) return
+                      event.preventDefault()
+                      event.stopPropagation()
+                      if (draggedTabId === tab.id) { setTabDrop(null); return }
+                      const rect = event.currentTarget.getBoundingClientRect()
+                      const after = event.clientX > rect.left + rect.width / 2
+                      setTabDrop((current) => current?.id === tab.id && current.after === after ? current : { id: tab.id, after })
+                    }}
+                    onDragLeave={(event) => {
+                      if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setTabDrop(null)
+                    }}
+                    onDrop={(event) => {
+                      if (!draggedTabId) return
+                      event.preventDefault()
+                      event.stopPropagation()
+                      setTabDrop(null)
+                      if (draggedTabId === tab.id) { setDraggedTabId(null); return }
+                      const rect = event.currentTarget.getBoundingClientRect()
+                      reorderTab(draggedTabId, tab.id, event.clientX > rect.left + rect.width / 2)
+                      if (rightTabIds.includes(draggedTabId) !== rightTabIds.includes(tab.id)) {
+                        moveTab(draggedTabId, rightTabIds.includes(tab.id) ? 'right' : 'left')
+                      }
+                      setDraggedTabId(null)
+                    }}
                     onContextMenu={(event) => handleTabContextMenu(event, tab.id)}
                   >
                     <EditorTabButton
@@ -3044,25 +3125,9 @@ export function EditorPanel({
           ) : (
             <div className="editor-tabs editor-tabs--empty" aria-hidden="true" />
           )}
-          {onOpenChat && <button type="button" className="action-button action-button--icon" aria-label="Open Chat" data-tooltip="Open Chat" onClick={onOpenChat}>+</button>}
         </div>
-        {activeTabEditor && activeTab ? (
-          <EditorToolbar
-            editor={activeTabEditor}
-            activeTab={activeTab}
-            isReadOnly={isReadOnly}
-            panelSize={panelSize}
-            suggestionActionCount={activeTabSuggestions.length}
-            onAcceptAll={handleAcceptAll}
-            onRejectAll={handleRejectAll}
-            saveStatus={tabSaveStates[activeTab.id]}
-            onRetrySave={onSaveTab}
-            isAiFeaturesEnabled={isAiFeaturesEnabled}
-            onToggleAiFeatures={onToggleAiFeatures}
-          />
-        ) : null}
       </div>
-      <div className={`panel-body panel-body--editor${activeTab?.kind === 'pdf' ? ' panel-body--pdf' : ''}`}>
+      <div className="panel-body panel-body--editor">
         {tabWarning ? (
           <div className="panel-warning" role="status">
             {tabWarning}
@@ -3096,7 +3161,7 @@ export function EditorPanel({
             </div>
           ) : openTabs.length ? (
             <>
-              {openTabs.map((tab) => {
+              {views.map((tab) => {
                 const isRight = rightTabIds.includes(tab.id)
                 const isVisible = split ? tab.id === (isRight ? selectedRight : selectedLeft) : tab.id === selectedTabId
                 return (
@@ -3104,7 +3169,12 @@ export function EditorPanel({
                   key={tab.id}
                   className={`editor-view-slot${tab.kind === 'pdf' || tab === chatTab ? ' editor-view-slot--full' : ''}`}
                   hidden={!isVisible}
-                  style={split ? { left: isRight ? `${splitWidth}%` : 0, width: `${isRight ? 100 - splitWidth : splitWidth}%` } : undefined}
+                  style={split ? {
+                    left: isRight ? `calc(${splitWidth}% + ${5 * (100 - splitWidth) / 100}px)` : 0,
+                    width: isRight
+                      ? `calc(${100 - splitWidth}% - ${5 * (100 - splitWidth) / 100}px)`
+                      : `calc(${splitWidth}% - ${5 * splitWidth / 100}px)`,
+                  } : undefined}
                   onFocusCapture={() => { if (tab.id !== activeTabId) onSelectTab(tab.id) }}
                   onPointerDownCapture={() => { if (tab.id !== activeTabId) onSelectTab(tab.id) }}
                 >
@@ -3154,7 +3224,10 @@ export function EditorPanel({
                         sendSelectionsImmediately={sendSelectionsImmediately}
                         onSelectModel={onSelectModel}
                         onOpenSettings={onOpenSettings}
-                        onEditorMount={handleEditorMount}
+                        panelSize={panelSize}
+                        saveStatus={tabSaveStates[tab.id]}
+                        onRetrySave={onSaveTab}
+                        onToggleAiFeatures={onToggleAiFeatures}
                       />
                     )
                 }
