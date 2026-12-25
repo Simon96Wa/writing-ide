@@ -1,6 +1,8 @@
+> Archived: superseded by the single-Chat-tab scope. This issue is not an active implementation or review task.
+
 ## Parent
 
-- [Split-View Workspace PRD](PRD.md), preparing stories 22–24, 30 and 34–35.
+- [Split-View Workspace PRD](../backlog/split-view-workspace/PRD.md), preparing stories 22–24, 30 and 34–35.
 
 ## Type
 
@@ -8,7 +10,7 @@ HITL
 
 ## Review
 
-[Proposed decision and verification contract](../../../docs/adr/0015-simultaneous-chat-views.md) · Human review pending. The installed shared list exposes only the main Thread for interactive use.
+[Proposed decision and verification contract](../../docs/adr/0015-simultaneous-chat-views.md) · Human review pending. The installed shared list exposes only the main Thread for interactive use.
 
 ## What to build
 

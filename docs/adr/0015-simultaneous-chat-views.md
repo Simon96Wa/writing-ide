@@ -1,5 +1,7 @@
 # Two Chat views on one assistant-ui Thread list
 
+Status: Superseded by the reduced Split-View scope. Only one Chat tab is planned; this proposal was not accepted and is retained as historical research. Neither an upstream two-view API nor human review of this proposal blocks the single-tab work. ADR 0014 remains applicable.
+
 Proposed for human review in #310. Recommend keeping simultaneous Thread views in #311 blocked until a released public API can bind two views to independently selected Threads on the same list. [ADR 0014](0014-assistant-ui-owns-background-thread-orchestration.md) governs the AI SDK adapter bridge. Its proposed adapter upgrade alone would still require the view contract below.
 
 ## Evidence from the installed packages
@@ -41,4 +43,4 @@ This route depends on an upstream release. A separate host per tab would require
 
 ## Human review
 
-Pending. Record acceptance of the public API dependency or a revised blocker here. Reassess #311 against the released package set and the two-view provider check before lifting the blocker.
+Not pursued: the scope now allows only one Chat tab, so the proposed two-view decision and its review are no longer required.

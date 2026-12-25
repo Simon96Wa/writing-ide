@@ -8,16 +8,17 @@ AFK
 
 ## What to build
 
-Replace the dedicated Chat panel with a single Chat workspace tab that initially displays the Thread overview. Provide new-Chat actions in the app menu and tab bar. Keep an existing Chat response running when its tab closes and reopen its Thread through the existing overview. Multiple independent Chat tabs are a later slice.
+Replace the dedicated Chat panel with a single Chat workspace tab that initially displays the Thread overview. Provide actions in the app menu and tab bar to open or activate the single Chat tab. Keep an existing Chat response running when its tab closes and reopen its Thread through the existing overview. Multiple Chat tabs are out of scope.
 
 ## Acceptance criteria
 
 - [ ] A Chat tab uses the shared tab presentation and opens on the right, creating a split when a Document is open; without an open Document it initially occupies the sole content area. Opening a Document then places it left and Chat right.
-- [ ] App-menu and tab-bar actions expose the Chat overview; the old fixed Chat-panel expansion control and obsolete fixed-panel wiring are removed. Reset and first-use behavior retain Explorer and accessible Chat entry.
+- [ ] Opening Chat while it is already open activates the existing tab in its current group without moving it, resetting its conversation or creating a duplicate. Opening it from closed displays the Thread overview.
+- [ ] App-menu and tab-bar actions open or activate Chat; the old fixed Chat-panel expansion control and obsolete fixed-panel wiring are removed. Reset and first-use behavior retain Explorer and accessible Chat entry.
 - [ ] Closing the Chat tab does not delete the Thread or cancel an ongoing response while the app remains open. Reopening its Thread shows the ongoing or completed response, and close alone does not discard Suggestions.
 - [ ] Closing a tab with unsent text or attachments asks before discarding them; their existing session-only persistence and existing Thread-change Suggestion protections remain intact.
-- [ ] Existing Chat, document, PDF and workspace behavior remain usable after the replacement. Restore valid Chat-tab and group state using the existing persistence boundaries.
-- [ ] Add focused application and provider-backed coverage for closing, continuing and reopening a stream, plus the unsent-content guard. Remove obsolete Chat-panel controls, paths and tests.
+- [ ] Dragging and accessible tab-menu actions move the Chat using the existing group transitions; opening an existing Chat preserves its moved position. Existing Chat, document, PDF and workspace behavior remain usable after the replacement. Restore valid Chat-tab and group state using the existing persistence boundaries.
+- [ ] Add focused application and provider-backed coverage for closing, continuing and reopening a stream, the single-tab and movement behavior, plus the unsent-content guard. Remove obsolete Chat-panel controls, paths and tests.
 
 ## Offline behavior
 
@@ -37,7 +38,7 @@ Replace the dedicated Chat panel with a single Chat workspace tab that initially
 
 ## Blocked by
 
-- [#307 Open Documents in two tab groups](307-open-documents-in-two-tab-groups.md)
+- [#307 Open Documents in two tab groups](../../review/307-open-documents-in-two-tab-groups.md)
 
 ## Labels
 

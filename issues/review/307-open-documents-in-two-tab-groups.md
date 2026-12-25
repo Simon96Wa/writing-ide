@@ -1,6 +1,6 @@
 ## Parent
 
-- [Split-View Workspace PRD](PRD.md), especially stories 1–7, 11–15, 17, 28, 45–46, 50 and 52.
+- [Split-View Workspace PRD](../backlog/split-view-workspace/PRD.md), especially stories 1–7, 11–15, 17, 28, 45–46, 50 and 52.
 
 ## Type
 
