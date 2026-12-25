@@ -6,6 +6,10 @@
 
 HITL
 
+## Review
+
+[Proposed decision and verification contract](../../../docs/adr/0015-simultaneous-chat-views.md) · Human review pending. The installed shared list exposes only the main Thread for interactive use.
+
 ## What to build
 
 Investigate and present a reviewable architectural decision for two independently visible assistant-ui Chat Threads with the existing Thread history, cancellation, background streams and Suggestion safeguards. This is a technical feasibility and decision slice: it must establish an actionable route for the implementation, not claim that a Thread-switch test proves simultaneous views work.
