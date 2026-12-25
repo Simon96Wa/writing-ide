@@ -2663,6 +2663,7 @@ export function EditorPanel({
   }, [sourceNavigation])
   const [activeEditor, setActiveEditor] = useState<Editor | null>(null)
   const [tabContextMenu, setTabContextMenu] = useState<TabContextMenuState | null>(null)
+  const [draggedTabId, setDraggedTabId] = useState<string | null>(null)
   const [initialSplit] = useState(() => persistSplitLayout ? loadEditorSplit() : null)
   const [rightTabIds, setRightTabIds] = useState<string[]>(initialSplit?.rightTabIds ?? [])
   const [leftActiveTabId, setLeftActiveTabId] = useState<string | null>(initialSplit?.leftActiveTabId ?? activeTabId)
@@ -2878,6 +2879,34 @@ export function EditorPanel({
           }
     : null
 
+  const moveTab = (tabId: string, side: 'left' | 'right') => {
+    focusTabAfterMoveRef.current = tabId
+    if (side === 'left') {
+      const current = split ? rightTabIds : openTabs.map((tab) => tab.id)
+      setRightTabIds(current.filter((id) => id !== tabId))
+      setLeftActiveTabId(tabId)
+    } else {
+      setRightTabIds((ids) => [...ids, tabId])
+      setRightActiveTabId(tabId)
+    }
+    onLockTab?.(tabId)
+    onSelectTab(tabId)
+    closeTabContextMenu()
+  }
+
+  const dropTarget = (side: 'left' | 'right'): React.HTMLAttributes<HTMLDivElement> => {
+    if (!draggedTabId || !openTabs.some((tab) => tab.id === draggedTabId)) return {}
+    if (split && rightTabIds.includes(draggedTabId) === (side === 'right')) return {}
+    return {
+      onDragOver: (event) => event.preventDefault(),
+      onDrop: (event) => {
+        event.preventDefault()
+        setDraggedTabId(null)
+        moveTab(draggedTabId, side)
+      },
+    }
+  }
+
   const contextMenuTab = openTabs.find((tab) => tab.id === tabContextMenu?.tabId)
   const tabContextMenuActions: ContextMenuAction[] = tabContextMenu
     ? [
@@ -2887,20 +2916,7 @@ export function EditorPanel({
       ...(openTabs.length > 1 ? [{
         id: 'move-group',
         label: split ? 'Move to other group' : 'Move to new group',
-        onSelect: () => {
-          const tabId = tabContextMenu.tabId
-          focusTabAfterMoveRef.current = tabId
-          if (rightTabIds.includes(tabId)) {
-            setRightTabIds((ids) => ids.filter((id) => id !== tabId))
-            setLeftActiveTabId(tabId)
-          } else {
-            setRightTabIds((ids) => [...ids, tabId])
-            setRightActiveTabId(tabId)
-          }
-          onLockTab?.(tabId)
-          onSelectTab(tabId)
-          closeTabContextMenu()
-        },
+        onSelect: () => moveTab(tabContextMenu.tabId, rightTabIds.includes(tabContextMenu.tabId) ? 'left' : 'right'),
       }] : []),
       ...(contextMenuTab && contextMenuTab.kind !== 'prompt-builder' && isExplorerFavoriteEligible({
         name: contextMenuTab.name,
@@ -2926,6 +2942,15 @@ export function EditorPanel({
       data-panel-size={panelSize}
       aria-busy={isInitialWorkspaceRestorePending ? 'true' : 'false'}
     >
+      {draggedTabId && !split && (['left', 'right'] as const).map((side) => (
+        <div
+          key={side}
+          className={`editor-drop-edge editor-drop-edge--${side}`}
+          {...dropTarget(side)}
+        >
+          Split {side}
+        </div>
+      ))}
       {split ? (
         <Group
           className="editor-split-resize"
@@ -2950,7 +2975,14 @@ export function EditorPanel({
           ) : openTabs.length ? (
             <div className="editor-tab-groups">
               {(split ? [leftTabs, rightTabs] : [openTabs]).map((tabs, groupIndex) => (
-            <div key={groupIndex} className="editor-tabs" role="tablist" aria-label={split ? (groupIndex === 0 ? 'Left group tabs' : 'Right group tabs') : 'Open tabs'} style={split ? { flex: `0 0 ${groupIndex === 0 ? splitWidth : 100 - splitWidth}%` } : undefined}>
+            <div
+              key={groupIndex}
+              className="editor-tabs"
+              role="tablist"
+              aria-label={split ? (groupIndex === 0 ? 'Left group tabs' : 'Right group tabs') : 'Open tabs'}
+              style={split ? { flex: `0 0 ${groupIndex === 0 ? splitWidth : 100 - splitWidth}%` } : undefined}
+              {...(split && dropTarget(groupIndex === 0 ? 'left' : 'right'))}
+            >
               {tabs.map((tab) => {
                 const isActive = split ? tab.id === (groupIndex === 0 ? selectedLeft : selectedRight) : tab.id === activeTabId
                 const isPreview = !tab.isPinned
@@ -2959,6 +2991,12 @@ export function EditorPanel({
                     key={tab.id}
                     className={`editor-tab ${isActive ? 'is-active' : ''} ${isPreview ? 'is-preview' : 'is-locked'}`}
                     data-tab-state={isPreview ? 'preview' : 'locked'}
+                    draggable={openTabs.length > 1}
+                    onDragStart={(event) => {
+                      event.dataTransfer.effectAllowed = 'move'
+                      setDraggedTabId(tab.id)
+                    }}
+                    onDragEnd={() => setDraggedTabId(null)}
                     onContextMenu={(event) => handleTabContextMenu(event, tab.id)}
                   >
                     <EditorTabButton

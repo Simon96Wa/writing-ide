@@ -41,6 +41,26 @@
   min-width: 0;
 }
 
+.editor-drop-edge {
+  position: absolute;
+  inset-block: 0;
+  z-index: 11;
+  display: grid;
+  place-items: center;
+  width: min(8%, 44px);
+  writing-mode: vertical-rl;
+  background: color-mix(in srgb, var(--accent) 18%, var(--panel-bg));
+  border: 1px dashed var(--accent);
+}
+
+.editor-drop-edge--left {
+  left: 0;
+}
+
+.editor-drop-edge--right {
+  right: 0;
+}
+
 .editor-split-resize {
   position: absolute !important;
   inset: 0;

@@ -3467,10 +3467,14 @@ describe('EditorPanel tab state', () => {
     expect(screen.getByText('Second document')).toBeVisible()
     expect(screen.getByRole('tab', { name: 'notes.md' })).toHaveFocus()
     expect(screen.getByRole('separator', { name: 'Resize document groups' })).toHaveAttribute('tabindex', '0')
+
+    await user.keyboard('{Shift>}{F10}{/Shift}')
+    await user.click(screen.getByRole('menuitem', { name: 'Move to other group' }))
+    expect(screen.getAllByRole('tablist')).toHaveLength(1)
+    expect(screen.getByRole('tab', { name: 'notes.md' })).toHaveFocus()
   })
 
-  it('restores a split and both selected documents while offline without network requests', async () => {
-    const user = userEvent.setup()
+  it('restores an edge split offline and focuses the moved tab when its group empties', () => {
     vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
     const fetch = vi.spyOn(globalThis, 'fetch')
     const panel = (
@@ -3487,13 +3491,31 @@ describe('EditorPanel tab state', () => {
       />
     )
     const view = render(panel)
-    fireEvent.contextMenu(screen.getByRole('tab', { name: 'notes.md' }))
-    await user.click(screen.getByRole('menuitem', { name: 'Move to new group' }))
+    const tab = screen.getByRole('tab', { name: 'notes.md' })
+    fireEvent.dragStart(tab, { dataTransfer: {} })
+    expect(screen.getByText('Split right')).toBeVisible()
+    fireEvent.dragEnd(tab)
+    expect(screen.queryByText('Split left')).toBeNull()
+    expect(screen.getAllByRole('tablist')).toHaveLength(1)
+
+    fireEvent.dragStart(tab, { dataTransfer: {} })
+    fireEvent.drop(screen.getByText('Split left'))
     view.unmount()
     render(panel)
-    expect(screen.getAllByRole('tablist')).toHaveLength(2)
+    const left = screen.getByRole('tablist', { name: 'Left group tabs' })
+    expect(within(left).getByRole('tab', { name: 'notes.md' })).toBeVisible()
     expect(screen.getByText('First document')).toBeVisible()
     expect(screen.getByText('Second document')).toBeVisible()
+    const notes = screen.getByRole('tab', { name: 'notes.md' })
+    fireEvent.dragStart(notes, { dataTransfer: {} })
+    expect(screen.queryByText('Split right')).toBeNull()
+    fireEvent.drop(left)
+    fireEvent.dragEnd(notes)
+    expect(screen.getAllByRole('tablist')).toHaveLength(2)
+    fireEvent.dragStart(notes, { dataTransfer: {} })
+    fireEvent.drop(screen.getByRole('tablist', { name: 'Right group tabs' }))
+    expect(screen.getAllByRole('tablist')).toHaveLength(1)
+    expect(screen.getByRole('tab', { name: 'notes.md' })).toHaveFocus()
     expect(fetch).not.toHaveBeenCalled()
   })
 
