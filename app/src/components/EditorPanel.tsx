@@ -20,7 +20,6 @@ import { PromptBuilder } from './PromptBuilder'
 import type { PrioritizedPdfHighlight } from '../types/chat'
 import { PdfViewerTab } from './PdfViewerTab'
 import { FloatingPopover } from './FloatingPopover'
-import { AiFeaturesToggle } from './AiFeaturesToggle'
 import type { AssistantModelOption } from '../assistant/model-catalog'
 import { GeminiModelPicker } from './GeminiModelPicker'
 import { getAppDeeplinkHash } from '../deeplinks'
@@ -79,7 +78,6 @@ type TabEditorProps = {
   panelSize: number
   saveStatus?: EditorToolbarProps['saveStatus']
   onRetrySave: EditorToolbarProps['onRetrySave']
-  onToggleAiFeatures: () => void
 }
 
 type SuggestionCardInteraction =
@@ -703,28 +701,24 @@ type EditorToolbarProps = {
   editor: Editor
   activeTab: OpenTab
   isReadOnly: boolean
-  isAiFeaturesEnabled: boolean
   panelSize: number
   suggestionActionCount: number
   onAcceptAll: () => void
   onRejectAll: () => void
   saveStatus?: 'saving' | 'saved' | 'error' | 'paused'
   onRetrySave: (tabId: string) => void | Promise<unknown>
-  onToggleAiFeatures: () => void
 }
 
 const EditorToolbar = ({
   editor,
   activeTab,
   isReadOnly,
-  isAiFeaturesEnabled,
   panelSize,
   suggestionActionCount,
   onAcceptAll,
   onRejectAll,
   saveStatus,
   onRetrySave,
-  onToggleAiFeatures,
 }: EditorToolbarProps) => {
   const toolbarShellRef = useRef<HTMLDivElement | null>(null)
   const toolbarScrollRef = useRef<HTMLDivElement | null>(null)
@@ -1172,10 +1166,6 @@ const EditorToolbar = ({
               <TableIcon />
             </button>
           </div>
-          <div className="editor-toolbar-separator" aria-hidden="true" />
-          <div className="editor-toolbar-group" aria-label="AI features">
-            <AiFeaturesToggle isEnabled={isAiFeaturesEnabled} onToggle={onToggleAiFeatures} />
-          </div>
           {!isReadOnly ? (
             <>
               <div className="editor-toolbar-separator" aria-hidden="true" />
@@ -1438,7 +1428,6 @@ const TabEditor = ({
   panelSize,
   saveStatus,
   onRetrySave,
-  onToggleAiFeatures,
 }: TabEditorProps) => {
   const isActiveRef = useRef(isActive)
   const handledSelectionNavigationRef = useRef<string | null>(null)
@@ -2321,8 +2310,6 @@ const TabEditor = ({
         onRejectAll={handleRejectAll}
         saveStatus={saveStatus}
         onRetrySave={onRetrySave}
-        isAiFeaturesEnabled={isAiFeaturesEnabled}
-        onToggleAiFeatures={onToggleAiFeatures}
       />
     <div
       ref={surfaceRef}
@@ -2566,7 +2553,6 @@ type EditorPanelProps = {
   onHighlightContextSelectionChange?: (tabId: string, selectedHighlightIds: string[]) => void
   onSavedHighlightsChange?: (tabId: string, highlights: PrioritizedPdfHighlight[]) => void
   isAiFeaturesEnabled?: boolean
-  onToggleAiFeatures?: () => void
   isAssistantAvailable?: boolean
   modelOptions?: readonly AssistantModelOption[]
   selectedModelId?: string
@@ -2682,7 +2668,6 @@ export function EditorPanel({
   onHighlightContextSelectionChange,
   onSavedHighlightsChange,
   isAiFeaturesEnabled = false,
-  onToggleAiFeatures = () => undefined,
   isAssistantAvailable = false,
   modelOptions = [],
   selectedModelId = '',
@@ -3200,7 +3185,6 @@ export function EditorPanel({
                       onSaveTab={onSaveTab}
                       isSaving={tabSaveStates[tab.id] === 'saving'}
                       isAiFeaturesEnabled={isAiFeaturesEnabled}
-                      onToggleAiFeatures={onToggleAiFeatures}
                       onAddSelectionToChat={onAddPdfSelectionToChat}
                       chatBubbleActions={chatBubbleActions}
                       onSendBubbleActionToChat={onSendPdfBubbleActionToChat}
@@ -3229,7 +3213,6 @@ export function EditorPanel({
                         panelSize={panelSize}
                         saveStatus={tabSaveStates[tab.id]}
                         onRetrySave={onSaveTab}
-                        onToggleAiFeatures={onToggleAiFeatures}
                       />
                     )
                 }

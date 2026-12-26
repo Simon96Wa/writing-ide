@@ -11,7 +11,6 @@ import { loadPdfJs, loadPdfViewer } from '../utils/pdfjs'
 import { evaluatePdfPermissions, type PdfReaderPermissions } from '../utils/pdf-permissions'
 import { FloatingPopover } from './FloatingPopover'
 import type { FloatingPopoverRect } from './floatingPopoverPosition'
-import { AiFeaturesToggle } from './AiFeaturesToggle'
 
 type PdfViewerTabProps = {
   tab: OpenTab
@@ -30,7 +29,6 @@ type PdfViewerTabProps = {
   onSaveTab?: (tabId: string) => void | Promise<unknown>
   isSaving?: boolean
   isAiFeaturesEnabled?: boolean
-  onToggleAiFeatures?: () => void
   onAddSelectionToChat?: (selection: PdfSelectionChatSource) => void
   chatBubbleActions?: readonly BubbleAction[]
   onSendBubbleActionToChat?: (actionId: string, selection: PdfSelectionChatSource) => void
@@ -587,7 +585,6 @@ export function PdfViewerTab({
   onSaveTab,
   isSaving = false,
   isAiFeaturesEnabled = false,
-  onToggleAiFeatures = () => undefined,
   onAddSelectionToChat,
   chatBubbleActions = [],
   onSendBubbleActionToChat,
@@ -1938,7 +1935,6 @@ export function PdfViewerTab({
             <path d="M4 6a2 2 0 1 1 0 4 2 2 0 0 1 0-4m2.625.547a3 3 0 0 0-5.584.953H.5a.5.5 0 0 0 0 1h.541A3 3 0 0 0 7 8a1 1 0 0 1 2 0 3 3 0 0 0 5.959.5h.541a.5.5 0 0 0 0-1h-.541a3 3 0 0 0-5.584-.953A2 2 0 0 0 8 6c-.532 0-1.016.208-1.375.547M14 8a2 2 0 1 1-4 0 2 2 0 0 1 4 0" />
           </svg>
         </button>
-        <AiFeaturesToggle isEnabled={isAiFeaturesEnabled} onToggle={onToggleAiFeatures} />
         <div className="pdf-viewer-toolbar-separator" aria-hidden="true" />
         <div ref={highlightToolRef} className="pdf-highlight-tool">
           <button type="button" className={`editor-toolbar-button${isHighlightActive ? ' is-active' : ''}`} aria-label="Highlight" aria-pressed={isHighlightActive} data-tooltip="Highlight (Alt+Shift+H)" aria-describedby={!canAnnotate ? permissionNoticeId : undefined} disabled={!canAnnotate} onClick={() => isHighlightActive ? exitHighlightTool() : activateHighlightTool(highlightColor)}>

@@ -3320,6 +3320,8 @@ function App({
             isSettingsOpen={isAssistantSettingsOpen}
             onOpenPromptBuilder={handleOpenPromptBuilder}
             isPromptBuilderActive={activeTabId === PROMPT_BUILDER_TAB_ID}
+            isAiFeaturesEnabled={isAiFeaturesEnabled}
+            onToggleAiFeatures={handleToggleAiFeatures}
           />
           {connectivityState.isOffline ? (
             <div className="app-connectivity-indicator" role="status">
@@ -3503,7 +3505,6 @@ function App({
                   onHighlightContextSelectionChange={handleHighlightContextSelectionChange}
                   onSavedHighlightsChange={handleSavedHighlightsChange}
                   isAiFeaturesEnabled={isAiFeaturesEnabled}
-                  onToggleAiFeatures={handleToggleAiFeatures}
                   isAssistantAvailable={connectivityState.isAvailable}
                   modelOptions={assistantModelOptions}
                   selectedModelId={assistantSettings.modelId}

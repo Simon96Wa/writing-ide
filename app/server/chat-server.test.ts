@@ -42,6 +42,38 @@ describe('AI SDK native chat server', () => {
     vi.restoreAllMocks()
   })
 
+  it('attributes a follow-up answer to each PDF snapshot in the supplied branch', async () => {
+    process.env.AI_WRITING_IDE_FAKE_GEMINI = '1'
+    vi.spyOn(provider, 'createAssistantModel').mockReturnValue(createFakeLanguageModel(JSON.stringify({ passages: [{
+      text: 'Both sources agree.', citations: [
+        { sourceId: 'old-pdf', excerpt: 'Older evidence.' },
+        { sourceId: 'new-pdf', excerpt: 'New evidence.' },
+        { sourceId: 'other-branch', excerpt: 'Older evidence.' },
+      ],
+    }] })))
+    const snapshot = (id: string, text: string) => ({
+      type: WRITINGI_ATTACHMENT_DATA_PART_TYPE,
+      data: { version: 1, id, label: `${id}.pdf`, text,
+        source: { kind: 'active-document', documentId: `${id}.pdf`, documentKind: 'pdf' } },
+    })
+    const response = await handleChatRequest(new Request('http://localhost/api/chat', {
+      method: 'POST', body: JSON.stringify({ messages: [
+        { id: 'one', role: 'user', parts: [snapshot('old-pdf', 'Older evidence.'), { type: 'text', text: 'First question' }] },
+        { id: 'answer', role: 'assistant', parts: [{ type: 'text', text: 'First answer' }] },
+        { id: 'two', role: 'user', parts: [snapshot('new-pdf', 'New evidence.'), { type: 'text', text: 'Compare them' }] },
+        { id: 'followup', role: 'user', parts: [{ type: 'text', text: 'What do both say?' }] },
+      ] }),
+    }))
+    const events = (await response.text()).split('\n\n').filter((event) => event.startsWith('data: {'))
+      .map((event) => JSON.parse(event.slice(6)))
+    expect(events.find((event) => event.type === 'data-pdf-citations')?.data.citations).toEqual([
+      expect.objectContaining({ verified: true, sourceId: 'old-pdf', label: 'old-pdf.pdf', excerpt: 'Older evidence.' }),
+      expect.objectContaining({ verified: true, sourceId: 'new-pdf', label: 'new-pdf.pdf', excerpt: 'New evidence.' }),
+      expect.objectContaining({ verified: false }),
+    ])
+    expect(events.find((event) => event.type === 'data-pdf-citations')?.data.citations[0]).not.toHaveProperty('pageNumber')
+  })
+
   it('streams a sourced answer with evidence verified against the submitted PDF snapshot', async () => {
     process.env.AI_WRITING_IDE_FAKE_GEMINI = '1'
     const response = await handleChatRequest(new Request('http://localhost/api/chat', {
@@ -112,7 +144,7 @@ describe('AI SDK native chat server', () => {
       { text: 'Second. ', citations: [{ sourceId: 'pdf-1', excerpt: 'Same.*text' }] },
       { text: 'Third.', citations: [{ sourceId: 'pdf-1', excerpt: 'Same text' }] },
       { text: '', citations: [{ sourceId: 'pdf-1', excerpt: 'Same text' }] },
-    ] }, source)
+    ] }, [source])
     expect(citations[0]).toMatchObject({ claimEnd: 6, verified: false })
     expect(citations[1]).toMatchObject({ claimEnd: 14, verified: false })
     expect(citations[2]).toMatchObject({ claimEnd: 21, verified: true, excerpt: 'Same text' })

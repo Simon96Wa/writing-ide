@@ -61,7 +61,6 @@ type RenderEditorPanelOptions = {
   chatBubbleActions?: readonly BubbleAction[]
   onSendBubbleActionToChat?: (actionId: string, selection: { documentId: string; documentName: string; text: string }) => void
   onAddSelectionToChat?: (selection: { documentId: string; documentName: string; text: string }) => void
-  onToggleAiFeatures?: () => void
   isAiFeaturesEnabled?: boolean
   isAssistantAvailable?: boolean
   sendSelectionsImmediately?: boolean
@@ -86,7 +85,6 @@ const normalizeRenderOptions = (
       chatBubbleActions: [],
       onSendBubbleActionToChat: vi.fn(),
       onAddSelectionToChat: vi.fn(),
-      onToggleAiFeatures: vi.fn<() => void>(),
       isAiFeaturesEnabled: false,
       isAssistantAvailable: false,
       sendSelectionsImmediately: false,
@@ -109,7 +107,6 @@ const normalizeRenderOptions = (
     chatBubbleActions: optionsOrOnContentChange?.chatBubbleActions ?? [],
     onSendBubbleActionToChat: optionsOrOnContentChange?.onSendBubbleActionToChat ?? vi.fn(),
     onAddSelectionToChat: optionsOrOnContentChange?.onAddSelectionToChat ?? vi.fn(),
-    onToggleAiFeatures: optionsOrOnContentChange?.onToggleAiFeatures ?? vi.fn<() => void>(),
     isAiFeaturesEnabled: optionsOrOnContentChange?.isAiFeaturesEnabled ?? false,
     isAssistantAvailable: optionsOrOnContentChange?.isAssistantAvailable ?? false,
     sendSelectionsImmediately: optionsOrOnContentChange?.sendSelectionsImmediately ?? false,
@@ -135,7 +132,6 @@ const renderEditorPanel = (
     chatBubbleActions,
     onSendBubbleActionToChat,
     onAddSelectionToChat,
-    onToggleAiFeatures,
     isAiFeaturesEnabled,
     isAssistantAvailable,
     sendSelectionsImmediately,
@@ -181,7 +177,6 @@ const renderEditorPanel = (
       chatBubbleActions={chatBubbleActions}
       onSendBubbleActionToChat={onSendBubbleActionToChat}
       onAddSelectionToChat={onAddSelectionToChat}
-      onToggleAiFeatures={onToggleAiFeatures}
     />,
   )
 }
@@ -874,18 +869,6 @@ describe('EditorPanel AI Bubble Menu', () => {
     expect(await screen.findByRole('button', { name: 'Send to chat' })).toBeEnabled()
   })
 
-  it('routes the toolbar AI Features toggle through its persisted-state callback', async () => {
-    const user = userEvent.setup()
-    const onToggleAiFeatures = vi.fn()
-    renderEditorPanel('Correct this sentence.', { onToggleAiFeatures })
-
-    const toggle = await screen.findByRole('switch', { name: 'AI Features' })
-    expect(toggle).toHaveAttribute('aria-checked', 'false')
-    await user.click(toggle)
-
-    expect(onToggleAiFeatures).toHaveBeenCalledOnce()
-  })
-
   it('disables Correct when the assistant is unavailable', async () => {
     renderEditorPanel('Correct this sentence.', {
       isAiFeaturesEnabled: true,
@@ -1123,7 +1106,6 @@ describe('EditorPanel AI Bubble Menu', () => {
       onContentChange: () => undefined,
       isAiFeaturesEnabled: true,
       isAssistantAvailable: true,
-      onToggleAiFeatures: () => undefined,
       onRunAiBubbleCommand: (_command: AiBubbleMenuCommand, _selection: BubbleRewriteSelection, signal: AbortSignal) => {
         requestSignal = signal
         return new Promise<void>(() => undefined)

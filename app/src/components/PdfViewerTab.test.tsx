@@ -443,8 +443,7 @@ describe('PdfViewerTab', () => {
     expect(saveDocument).not.toHaveBeenCalled()
   })
 
-  it('offers the shared AI control and adds an exact active-reader selection through an accessible action menu', async () => {
-    const onToggleAiFeatures = vi.fn()
+  it('adds an exact active-reader selection through an accessible action menu', async () => {
     const onAddSelectionToChat = vi.fn()
     const user = userEvent.setup()
     const pdfTab = tab('selection.pdf')
@@ -453,20 +452,17 @@ describe('PdfViewerTab', () => {
         tab={pdfTab}
         isActive
         isAiFeaturesEnabled
-        onToggleAiFeatures={onToggleAiFeatures}
         onAddSelectionToChat={onAddSelectionToChat}
       />,
     )
 
     await screen.findByLabelText('PDF reader for selection.pdf')
-    await user.click(screen.getByRole('switch', { name: 'AI Features' }))
-    expect(onToggleAiFeatures).toHaveBeenCalledOnce()
-    rerender(<PdfViewerTab tab={pdfTab} isActive isAiFeaturesEnabled={false} onToggleAiFeatures={onToggleAiFeatures} onAddSelectionToChat={onAddSelectionToChat} />)
+    rerender(<PdfViewerTab tab={pdfTab} isActive isAiFeaturesEnabled={false} onAddSelectionToChat={onAddSelectionToChat} />)
     const selectedText = 'Exact PDF text.\nSecond line.'
     fireEvent.mouseUp(appendSelectionTarget(selectedText))
     expect(screen.queryByRole('toolbar', { name: 'PDF selection menu' })).not.toBeInTheDocument()
 
-    rerender(<PdfViewerTab tab={pdfTab} isActive isAiFeaturesEnabled onToggleAiFeatures={onToggleAiFeatures} onAddSelectionToChat={onAddSelectionToChat} />)
+    rerender(<PdfViewerTab tab={pdfTab} isActive isAiFeaturesEnabled onAddSelectionToChat={onAddSelectionToChat} />)
     expect(getDocument).toHaveBeenCalledOnce()
 
     const menu = await screen.findByRole('toolbar', { name: 'PDF selection menu' })
@@ -480,7 +476,7 @@ describe('PdfViewerTab', () => {
     expect(screen.getByRole('toolbar', { name: 'PDF selection menu' })).toBeInTheDocument()
 
     expect(within(menu).getByRole('button', { name: 'Add to chat' })).toBeEnabled()
-    rerender(<PdfViewerTab tab={pdfTab} isActive isAiFeaturesEnabled sendSelectionsImmediately onToggleAiFeatures={onToggleAiFeatures} onAddSelectionToChat={onAddSelectionToChat} />)
+    rerender(<PdfViewerTab tab={pdfTab} isActive isAiFeaturesEnabled sendSelectionsImmediately onAddSelectionToChat={onAddSelectionToChat} />)
     const sendToChat = within(screen.getByRole('toolbar', { name: 'PDF selection menu' })).getByRole('button', { name: 'Send to chat' })
     fireEvent.mouseDown(sendToChat)
     await user.click(sendToChat)

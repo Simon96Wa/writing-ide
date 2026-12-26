@@ -9,10 +9,11 @@ export function AiFeaturesToggle({ isEnabled, onToggle }: AiFeaturesToggleProps)
     <button
       type="button"
       role="switch"
-      className="editor-toolbar-ai-switch"
+      className="editor-toolbar-ai-switch menu-ai-toggle"
       aria-label="AI Features"
       aria-checked={isEnabled}
       data-tooltip="AI Features"
+      data-tooltip-placement="right"
       onMouseDown={(event) => event.preventDefault()}
       onClick={onToggle}
     >

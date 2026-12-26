@@ -79,8 +79,8 @@ describe('local multi-page PDF fixture', () => {
     const snapshot = await extractPdfText(new File([bytes], 'split-lines.pdf', { type: 'application/pdf' }))
     const [citation] = verifyPdfCitations({ passages: [{ text: 'A finding.', citations: [
       { sourceId: 'split-lines', excerpt: 'First local PDF fixture page.' },
-    ] }] }, { ...snapshot, version: 1, id: 'split-lines', label: 'split-lines.pdf',
-      source: { kind: 'active-document', documentKind: 'pdf', documentId: 'split-lines.pdf' } })
+    ] }] }, [{ ...snapshot, version: 1, id: 'split-lines', label: 'split-lines.pdf',
+      source: { kind: 'active-document', documentKind: 'pdf', documentId: 'split-lines.pdf' } }])
     expect(citation).toMatchObject({ verified: true, excerpt: 'First local\nPDF fixture page.', pageNumber: 1 })
     if (!citation || !('excerpt' in citation)) throw new Error('Expected a verified PDF excerpt')
     const excerpt = citation.excerpt

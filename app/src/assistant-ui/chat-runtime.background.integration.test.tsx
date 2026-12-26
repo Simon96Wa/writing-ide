@@ -118,6 +118,10 @@ describe('useIdeChatRuntime background threads', () => {
       source: { kind: 'active-document', documentId: 'paper.pdf', documentKind: 'pdf' },
       pages: [{ pageNumber: 1, start: 0, end: 23 }, { pageNumber: 2, start: 25, end: 40 }],
     }
+    const secondSnapshot: WritingiAttachmentSnapshot = {
+      version: 1, id: 'second-pdf', label: 'second.pdf', text: 'Second document evidence.',
+      source: { kind: 'explorer-document', documentId: 'second.pdf', documentKind: 'pdf' },
+    }
     const passages = [
       { text: '## Findings\n\n1. **First:** The document describes a change.\n\n',
         citations: [{ sourceId: snapshot.id, excerpt: 'Original PDF evidence.' }] },
@@ -143,7 +147,7 @@ describe('useIdeChatRuntime background threads', () => {
     await repository.initializeThread('citation-thread')
     const writes = vi.spyOn(repository, 'upsertEntry')
     const adapter = createIndexedDbThreadAdapter({ repository })
-    const RuntimeProbe = ({ threadId }: { threadId?: string }) => {
+    const RuntimeProbe = ({ threadId, includeAttachment = true, includeSecond = false }: { threadId?: string, includeAttachment?: boolean, includeSecond?: boolean }) => {
       const [currentThreadId, setCurrentThreadId] = useState(threadId)
       const [assistantState, setAssistantState] = useState<AssistantRuntimeState>({ isThreadListLoading: true, isThreadLoading: true, isThreadRunning: false })
       const runtime = useIdeChatRuntime({ api: '/api/chat', threadAdapter: adapter, threadId: currentThreadId, onThreadIdChange: setCurrentThreadId })
@@ -155,7 +159,7 @@ describe('useIdeChatRuntime background threads', () => {
           isOverviewLoading={assistantState.isThreadListLoading} isThreadLoading={Boolean(currentThreadId && assistantState.isThreadLoading)}
           modelOptions={[]} selectedModelId="" onSelectModel={() => undefined}
           onOpenOverview={() => undefined} onFocusComposer={() => undefined}
-          onOpenSource={onOpenSource} pendingAttachments={[{ status: 'ready', snapshot }]} />
+          onOpenSource={onOpenSource} pendingAttachments={includeAttachment ? [{ status: 'ready', snapshot }] : includeSecond ? [{ status: 'ready', snapshot: secondSnapshot }] : []} />
       </AssistantRuntimeBoundary>
     }
     const user = userEvent.setup()
@@ -193,12 +197,66 @@ describe('useIdeChatRuntime background threads', () => {
       .find(({ entries }) => JSON.stringify(entries).includes('pdf-citations'))!.candidate
     unmount()
     fetchChat.mockClear()
-    render(<RuntimeProbe threadId={thread!.remoteId} />)
+    const reopened = render(<RuntimeProbe threadId={thread!.remoteId} includeAttachment={false} />)
     const restored = await screen.findByRole('button', { name: 'Source 1' })
     await act(async () => restored.focus())
     expect(within(await screen.findByRole('tooltip')).getByText('Original PDF evidence.')).toBeInTheDocument()
     expect(fetchChat).not.toHaveBeenCalled()
-  })
+    await user.type(screen.getByRole('textbox', { name: /chat input/i }), 'Explain the evidence again')
+    await user.click(screen.getByRole('button', { name: 'Send' }))
+    await waitFor(() => expect(fetchChat).toHaveBeenCalledTimes(1))
+    const sent = JSON.parse(String(fetchChat.mock.calls[0][1]?.body))
+    expect(sent.messages.at(-1).parts.some((part: { type: string }) => part.type === 'data-writingi-attachment')).toBe(false)
+    await waitFor(() => expect(screen.getAllByRole('button', { name: 'Source 1' })).toHaveLength(2))
+    await waitFor(() => expect(screen.getByTestId('active-thread-running')).toHaveTextContent('false'))
+    reopened.rerender(<RuntimeProbe threadId={thread!.remoteId} includeAttachment={false} includeSecond />)
+    await screen.findByText('second.pdf')
+    vi.mocked(provider.createAssistantModel).mockReturnValueOnce(createFakeLanguageModel(JSON.stringify({ passages: [{
+      text: 'Both PDFs provide evidence.', citations: [
+        { sourceId: snapshot.id, excerpt: 'Original PDF evidence.' },
+        { sourceId: secondSnapshot.id, excerpt: secondSnapshot.text },
+      ],
+    }] })))
+    await user.type(screen.getByRole('textbox', { name: /chat input/i }), 'Compare both PDFs')
+    await user.click(screen.getByRole('button', { name: 'Send' }))
+    await waitFor(() => expect(fetchChat).toHaveBeenCalledTimes(2))
+    await screen.findByText('Both PDFs provide evidence.')
+    await waitFor(() => expect(screen.getByTestId('active-thread-running')).toHaveTextContent('false'))
+    const comparison = screen.getAllByTestId('chat-message-assistant').at(-1)!
+    const secondMarker = within(comparison).getByRole('button', { name: 'Source 2' })
+    await act(async () => secondMarker.focus())
+    expect(within(await screen.findByRole('tooltip')).getByText(secondSnapshot.text)).toBeInTheDocument()
+    reopened.rerender(<RuntimeProbe threadId={thread!.remoteId} includeAttachment={false} />)
+    const answers = screen.getAllByTestId('chat-message-assistant')
+    await user.hover(answers.at(-1)!)
+    await user.click(within(answers.at(-1)!).getByRole('button', { name: 'Regenerate response' }))
+    await waitFor(() => expect(fetchChat).toHaveBeenCalledTimes(3))
+    await waitFor(() => expect(screen.getByTestId('active-thread-running')).toHaveTextContent('false'))
+    expect(screen.getByRole('group', { name: 'Message branches' })).toHaveTextContent('2 of 2')
+    await user.click(screen.getByRole('button', { name: 'Previous message branch' }))
+    expect(screen.getAllByRole('button', { name: 'Source 1' })).toHaveLength(3)
+
+    const originalUserMessage = screen.getAllByTestId('chat-message-user')[0]
+    await user.hover(originalUserMessage)
+    await user.click(within(originalUserMessage).getByRole('button', { name: 'Edit message' }))
+    const edit = await screen.findByRole('textbox', { name: 'Edit chat message' })
+    await user.clear(edit)
+    await user.type(edit, 'A revised question about the PDF')
+    vi.mocked(provider.createAssistantModel).mockReturnValueOnce(createFakeLanguageModel(JSON.stringify({ passages: [{
+      text: 'Evidence from both branches.', citations: [
+        { sourceId: snapshot.id, excerpt: 'Original PDF evidence.' },
+        { sourceId: secondSnapshot.id, excerpt: secondSnapshot.text },
+      ],
+    }] })))
+    await user.click(screen.getByRole('button', { name: 'Save and resend' }))
+    await waitFor(() => expect(fetchChat).toHaveBeenCalledTimes(4))
+    const edited = JSON.parse(String(fetchChat.mock.calls[3][1]?.body))
+    expect(edited.messages).toHaveLength(1)
+    expect(JSON.stringify(edited.messages)).toContain(snapshot.id)
+    expect(JSON.stringify(edited.messages)).not.toContain(secondSnapshot.id)
+    await waitFor(() => expect(screen.getAllByRole('button', { name: 'Source 1' })).toHaveLength(1))
+    expect(await screen.findByText('Unverified source', { exact: false })).toBeInTheDocument()
+  }, 30000)
 
   it('opens a new Thread from overview and waits for a cancelled response before sending another selection', async () => {
     Object.defineProperty(HTMLElement.prototype, 'scrollTo', { configurable: true, value: vi.fn() })

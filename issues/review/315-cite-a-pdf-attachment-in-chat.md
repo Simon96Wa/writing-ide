@@ -46,7 +46,7 @@ Deliver an end-to-end PDF Source Citation for an ordinary Chat request with one 
 
 ## Blocked by
 
-The existing assistant-ui history race described above blocks the persistence acceptance criterion.
+- [#317 Reliably persist completed Chat turns](../317-reliably-persist-completed-chat-turns.md) addresses the existing assistant-ui history race blocking the persistence acceptance criterion.
 
 ## Labels
 

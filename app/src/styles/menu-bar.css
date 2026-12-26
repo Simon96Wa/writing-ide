@@ -104,3 +104,12 @@
   flex-direction: column;
   gap: 4px;
 }
+
+.menu-bar .menu-ai-toggle {
+  width: 40px;
+  height: 40px;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  padding: 0;
+}

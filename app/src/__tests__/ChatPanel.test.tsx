@@ -9,7 +9,7 @@ import {
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ChatModelAdapter, ThreadMessageLike } from '@assistant-ui/react'
-import { useEffect, useState } from 'react'
+import { Profiler, useEffect, useState } from 'react'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { ChatPanel, type ImmediateSelection } from '../components/ChatPanel'
 import type { SlashCommand } from '../settings/prompt-config'
@@ -1120,6 +1120,36 @@ describe('ChatPanel', () => {
 
     expect(screen.queryByText('Reading snapshot…')).not.toBeInTheDocument()
     expect(screen.queryByText('draft.md')).not.toBeInTheDocument()
+  })
+
+  it('shows exactly one PDF card throughout a snapshot replacement', async () => {
+    const snapshot: WritingiAttachmentSnapshot = {
+      version: 1, id: 'old', label: 'paper.pdf', text: 'Original',
+      source: { kind: 'active-document', documentId: 'paper.pdf', documentKind: 'pdf' },
+    }
+    const counts: number[] = []
+    const Harness = ({ attachment }: { attachment: PendingWritingiAttachment }) => {
+      const runtime = useLocalRuntime(noOpAdapter)
+      return (
+        <AssistantRuntimeProvider runtime={runtime}>
+          <Profiler id="composer" onRender={() => {
+            counts.push(document.querySelectorAll('.chat-composer-attachments .chat-attachment-card').length)
+          }}>
+            <ChatPanel mode="thread" warning={null} staleSuggestionMessageIds={[]} composerFocusToken={0}
+              modelOptions={modelOptions} selectedModelId="gemini-2.5-flash" onSelectModel={vi.fn()}
+              onOpenOverview={vi.fn()} onFocusComposer={vi.fn()} pendingAttachments={[attachment]} />
+          </Profiler>
+        </AssistantRuntimeProvider>
+      )
+    }
+    const { rerender } = render(<Harness attachment={{ status: 'ready', snapshot }} />)
+    await screen.findByText('Original')
+    counts.length = 0
+    rerender(<Harness attachment={{ status: 'reading', id: 'new', label: snapshot.label, source: snapshot.source }} />)
+    expect(screen.getByRole('status')).toBeInTheDocument()
+    rerender(<Harness attachment={{ status: 'ready', snapshot: { ...snapshot, id: 'new', text: 'Updated' } }} />)
+    await screen.findByText('Updated')
+    expect(new Set(counts)).toEqual(new Set([1]))
   })
 
   it('keeps the snapshot loading card visible while PDF text is being extracted', () => {

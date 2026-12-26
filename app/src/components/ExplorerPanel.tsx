@@ -1749,7 +1749,7 @@ export function ExplorerPanel({
                     <div
                       {...context.itemContainerWithoutChildrenProps}
                       style={{ '--depthOffset': `${(depth + 1) * 10}px` } as CSSProperties}
-                      className={`rct-tree-item-title-container${isPlaceholder ? ' explorer-tree-item-title-container--creating' : ''}${item.isFolder ? ' rct-tree-item-title-container-isFolder' : ''}${context.isSelected ? ' rct-tree-item-title-container-selected' : ''}${isActiveFile ? ' rct-tree-item-title-container-active' : ''}${context.isExpanded ? ' rct-tree-item-title-container-expanded' : ''}${context.isFocused ? ' rct-tree-item-title-container-focused' : ''}${context.isDraggingOver ? ' rct-tree-item-title-container-dragging-over' : ''}${context.isSearchMatching ? ' rct-tree-item-title-container-search-match' : ''}`}
+                      className={`rct-tree-item-title-container${isPlaceholder || context.isRenaming ? ' explorer-tree-item-title-container--editing' : ''}${item.isFolder ? ' rct-tree-item-title-container-isFolder' : ''}${context.isSelected ? ' rct-tree-item-title-container-selected' : ''}${isActiveFile ? ' rct-tree-item-title-container-active' : ''}${context.isExpanded ? ' rct-tree-item-title-container-expanded' : ''}${context.isFocused ? ' rct-tree-item-title-container-focused' : ''}${context.isDraggingOver ? ' rct-tree-item-title-container-dragging-over' : ''}${context.isSearchMatching ? ' rct-tree-item-title-container-search-match' : ''}`}
                       onMouseEnter={(event) => {
                         context.itemContainerWithoutChildrenProps.onMouseEnter?.(event)
                         setHoveredItemId(itemId)
@@ -1773,13 +1773,13 @@ export function ExplorerPanel({
                       <div
                         className={`explorer-tree-item-content${itemState.showCheckbox || isFavoriteEligible || isFileEntry ? ` explorer-tree-item-content--file-controls-${fileControlsVisible ? 'visible' : 'hidden'} explorer-tree-item-content--checkbox-${checkboxVisible ? 'visible' : 'hidden'} explorer-tree-item-content--favorite-${favoriteVisible ? 'visible' : 'hidden'} explorer-tree-item-content--close-${closeVisible ? 'visible' : 'hidden'}` : ''}${isCreateEligible ? ` explorer-tree-item-content--create-${createVisible ? 'visible' : 'hidden'}` : ''}`}
                         data-explorer-item-id={itemId}
-                        data-tooltip={!isPlaceholder ? tooltipPath : undefined}
+                        data-tooltip={!isPlaceholder && !context.isRenaming ? tooltipPath : undefined}
                         onContextMenu={!isPlaceholder
                           ? (event) => handleItemContextMenu(event, item)
                           : undefined}
                       >
                         <span className="tree-item-leading-slot tree-item-leading-slot--checkbox">
-                          {itemState.showCheckbox ? (
+                          {itemState.showCheckbox && !context.isRenaming ? (
                             <input
                               type="checkbox"
                               className="tree-item-checkbox"
@@ -1833,7 +1833,7 @@ export function ExplorerPanel({
                             {title}
                           </button>
                         )}
-                        {isFavoriteEligible ? (
+                        {isFavoriteEligible && !context.isRenaming ? (
                           <button
                             type="button"
                             className="explorer-favorite-toggle"
@@ -1853,7 +1853,7 @@ export function ExplorerPanel({
                             {isFavorite ? '★' : '☆'}
                           </button>
                         ) : null}
-                        {isFileEntry ? (
+                        {isFileEntry && !context.isRenaming ? (
                           <button
                             type="button"
                             className="explorer-file-entry-close"

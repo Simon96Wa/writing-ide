@@ -84,7 +84,7 @@ export const extractMessageText = (message: Record<string, unknown>): string => 
     .join('\n')
 }
 
-const formatMessageWithAttachments = (message: UIMessage, prompt: string): string => {
+const formatMessageWithAttachments = (message: UIMessage, prompt: string, includePdfSourceIds: boolean): string => {
   const attachments = getWritingiAttachmentSnapshots(message)
   if (!attachments.length) return prompt
 
@@ -92,7 +92,7 @@ const formatMessageWithAttachments = (message: UIMessage, prompt: string): strin
     ...attachments.map((attachment) => (
       attachment.source.kind === 'pdf-highlight'
         ? `## Attached PDF Highlight: ${attachment.label}, page ${attachment.source.pageNumber}\n${attachment.text}`
-        : `## Attached source: ${attachment.label}\n${attachment.text}`
+        : `## Attached source: ${attachment.label}${includePdfSourceIds && (attachment.source.kind === 'active-document' || attachment.source.kind === 'explorer-document') && attachment.source.documentKind === 'pdf' ? ` (source ID: ${JSON.stringify(attachment.id)})` : ''}\n${attachment.text}`
     )),
     ...(prompt ? [`## Prompt\n${prompt}`] : []),
   ].join('\n\n')
@@ -109,13 +109,13 @@ export const validateChatAttachmentBudget = (request: ChatRequest): void => {
   if (error) throw new Error(error)
 }
 
-export const buildModelMessages = (request: ChatRequest): ModelMessage[] => {
+export const buildModelMessages = (request: ChatRequest, includePdfSourceIds = false): ModelMessage[] => {
   const messages: ModelMessage[] = []
 
   for (const message of request.messages ?? []) {
     const text = extractMessageText(message as unknown as Record<string, unknown>)
     const content = message.role === 'user'
-      ? formatMessageWithAttachments(message, text)
+      ? formatMessageWithAttachments(message, text, includePdfSourceIds)
       : text
     if (!content) {
       continue

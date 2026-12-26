@@ -798,15 +798,16 @@ const ChatComposer = ({
   ))
   const desiredAttachmentIds = pendingReadyAttachments.map(({ id }) => id).join('\u0000')
   const composerAttachmentIds = composerAttachments.map(({ id }) => id).join('\u0000')
-  const attachmentStripItemIds = [
-    ...composerAttachments.map(({ id }) => id),
-    ...pendingAttachments.flatMap((attachment) => (
-      attachment.status === 'error'
-      || (attachment.status === 'reading' && attachment.source.documentKind === 'pdf')
-        ? [attachment.id]
-        : []
-    )),
-  ].filter((id, index, ids) => ids.indexOf(id) === index)
+  // Keep the PDF placeholder until the composer has adopted the new snapshot.
+  const attachmentPlaceholders = pendingAttachments.map((attachment) => (
+    attachment.status === 'ready' ? { ...attachment.snapshot, status: 'reading' as const } : attachment
+  )).filter((item) => item.status === 'error' || (
+    item.source.documentKind === 'pdf' && !composerAttachments.some(({ id }) => id === item.id)
+  ))
+  const attachmentStripItemIds = pendingAttachments.flatMap((attachment) => (
+    attachment.status === 'ready' ? [attachment.snapshot.id]
+      : attachment.status === 'error' || attachment.source.documentKind === 'pdf' ? [attachment.id] : []
+  ))
   const attachmentStripKey = attachmentStripItemIds.join('\u0000')
 
   useEffect(() => {
@@ -932,7 +933,7 @@ const ChatComposer = ({
                 ? [part.data]
                 : []
             ))[0]
-            if (!snapshot) return null
+            if (!snapshot || !pendingReadyAttachments.some(({ id }) => id === snapshot.id)) return null
             const isTextSelection = snapshot.source.kind === 'editor-selection'
               || snapshot.source.kind === 'pdf-selection'
               || snapshot.source.kind === 'chat-selection'
@@ -984,10 +985,7 @@ const ChatComposer = ({
             )
           }}
         </ComposerPrimitive.Attachments>
-        {pendingAttachments.flatMap((attachment) => (
-          attachment.status === 'error'
-          || (attachment.status === 'reading' && attachment.source.documentKind === 'pdf')
-        ) ? [(
+        {attachmentPlaceholders.map((attachment) => (
           <div
             key={attachment.id}
             className={`chat-attachment-card chat-attachment-card--${attachment.status}`}
@@ -1006,7 +1004,7 @@ const ChatComposer = ({
               x
             </button>
           </div>
-        )] : [])}
+        ))}
       </div>
       <ComposerPrimitive.Input
         ref={inputRef}

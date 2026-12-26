@@ -471,7 +471,7 @@
   background: #fffdf9;
 }
 
-.explorer-tree-item-title-container--creating .explorer-rename-input {
+.explorer-tree-item-title-container--editing .explorer-rename-input {
   padding: 0;
   border: 0;
   outline: none;
@@ -480,7 +480,7 @@
   caret-color: var(--ink);
 }
 
-.explorer-tree-item-title-container--creating .explorer-rename-input::placeholder {
+.explorer-tree-item-title-container--editing .explorer-rename-input::placeholder {
   color: var(--muted);
   opacity: 1;
 }
@@ -559,7 +559,7 @@ ul[data-tree-id] {
   outline-offset: -2px;
 }
 
-.panel--explorer .rct-tree-root .rct-tree-item-title-container.explorer-tree-item-title-container--creating {
+.panel--explorer .rct-tree-root .rct-tree-item-title-container.explorer-tree-item-title-container--editing {
   background: transparent;
   border-color: transparent;
   outline: none;

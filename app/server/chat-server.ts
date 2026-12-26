@@ -82,22 +82,23 @@ const pdfCitationOutputSchema = jsonSchema<PdfCitationOutput>({
   },
 })
 
-const currentPdfCitationSource = (body: ChatRequest): WritingiAttachmentSnapshot | undefined => {
-  const latest = body.messages?.findLast((message) => message.role === 'user')
-  const sources = getWritingiAttachmentSnapshots(latest).filter((snapshot) => (
+const pdfCitationSources = (body: ChatRequest): WritingiAttachmentSnapshot[] => {
+  const sources = (body.messages ?? []).filter((message) => message.role === 'user')
+    .flatMap((message) => getWritingiAttachmentSnapshots(message)).filter((snapshot) => (
     (snapshot.source.kind === 'active-document' || snapshot.source.kind === 'explorer-document')
     && snapshot.source.documentKind === 'pdf'
   ))
-  return sources.length === 1 ? sources[0] : undefined
+  return sources.filter((source) => sources.filter((candidate) => candidate.id === source.id).length === 1)
 }
 
-export const verifyPdfCitations = (output: PdfCitationOutput, source: WritingiAttachmentSnapshot) => {
+export const verifyPdfCitations = (output: PdfCitationOutput, sources: WritingiAttachmentSnapshot[]) => {
   let passageStart = 0
   return output.passages.flatMap((passage) => {
     const claimEnd = passageStart + passage.text.trimEnd().length
     passageStart += passage.text.length
     return passage.citations.map((citation) => {
-      if (!passage.text.trim() || citation.sourceId !== source.id
+      const source = sources.find((candidate) => candidate.id === citation.sourceId)
+      if (!passage.text.trim() || !source
         || !citation.excerpt.trim() || citation.excerpt.length > 500) return { claimEnd, verified: false }
       // Only whitespace may differ. Display the exact matched snapshot text, never a reconstructed excerpt.
       const pattern = citation.excerpt.trim().split(/\s+/)
@@ -120,8 +121,9 @@ export const verifyPdfCitations = (output: PdfCitationOutput, source: WritingiAt
 }
 
 const createPdfCitationStreamResponse = (
-  body: ChatRequest, apiKey: string, source: WritingiAttachmentSnapshot, abortSignal?: AbortSignal,
+  body: ChatRequest, apiKey: string, sources: WritingiAttachmentSnapshot[], abortSignal?: AbortSignal,
 ): Response => {
+  const source = sources[0]
   const fakeExcerpt = source.text.slice(0, 100)
   const model = createAssistantModel({ apiKey, settings: body.settings, fakeText: JSON.stringify({
     passages: [{ text: fakeExcerpt, citations: [{ sourceId: source.id, excerpt: fakeExcerpt }] }],
@@ -129,11 +131,11 @@ const createPdfCitationStreamResponse = (
   const result = streamText({
     model,
     system: body.systemPrompt ?? DEFAULT_PROMPT_CONFIG.chatSystemPrompt,
-    messages: [...buildModelMessages(body), { role: 'user', content: [
-      `The complete PDF snapshot has source ID ${JSON.stringify(source.id)}.`,
-      'Consider the complete PDF snapshot from beginning to end, including later sections and conclusions, rather than relying only on the introduction. Focus on the parts relevant to the user’s request.',
+    messages: [...buildModelMessages(body, true), { role: 'user', content: [
+      'The source IDs are shown alongside the complete PDF snapshots in the conversation. Cite only these snapshots, using the corresponding source ID for each excerpt.',
+      'Consider each complete PDF snapshot from beginning to end, including later sections and conclusions, rather than relying only on the introduction. Focus on the parts relevant to the user’s request.',
       'Return the answer as ordered passages. Concatenating their text fields must produce the complete Markdown answer, including paragraph and list separators.',
-      'Put each source-based statement or group of related statements in a passage with its supporting citations: the source ID and a short original excerpt of at most 500 characters from the supplied PDF snapshot.',
+      'Put each source-based statement or group of related statements in a passage with its supporting citations: the source ID and a short original excerpt of at most 500 characters from the corresponding supplied PDF snapshot. Include multiple citations when relevant.',
       'Copy excerpt wording exactly; line breaks and whitespace may vary. Do not paraphrase, translate, or add ellipses to excerpts.',
       'Citations belong directly to their passage; do not add citation numbers, source markers, or a bibliography in the answer text.',
       'Use an empty citations array for passages where none is appropriate. Distinguish general knowledge and acknowledge when the source provides no suitable answer.',
@@ -163,7 +165,7 @@ const createPdfCitationStreamResponse = (
         if (!answer.startsWith(written)) throw new Error('PDF answer changed during streaming.')
         const delta = answer.slice(written.length)
         if (delta) writer.write({ type: 'text-delta', id: textId, delta })
-        const citations = verifyPdfCitations(output, source)
+        const citations = verifyPdfCitations(output, sources)
         writer.write({ type: 'data-pdf-citations', data: { citations } })
         writer.write({ type: 'text-end', id: textId })
         writer.write({ type: 'finish', finishReason: 'stop' })
@@ -728,8 +730,8 @@ export const handleChatRequest = async (
     return createStructuredSuggestionStreamResponse(body, apiKey, request.signal)
   }
 
-  const pdfSource = currentPdfCitationSource(body)
-  if (pdfSource) return createPdfCitationStreamResponse(body, apiKey, pdfSource, request.signal)
+  const pdfSources = pdfCitationSources(body)
+  if (pdfSources.length) return createPdfCitationStreamResponse(body, apiKey, pdfSources, request.signal)
 
   return createChatStreamResponse(body, apiKey, request.signal)
 }
