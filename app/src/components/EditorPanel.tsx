@@ -2560,7 +2560,7 @@ type EditorPanelProps = {
   onPdfMutation?: (tabId: string, serializePdf: () => Promise<Uint8Array>) => void
   persistedPdfRevisions?: Readonly<Record<string, number>>
   readPersistedPdf?: (tabId: string) => Promise<File>
-  sourceNavigation?: { documentId: string, requestId: string, source: WritingiAttachmentSnapshot['source'] } | null
+  sourceNavigation?: { documentId: string, requestId: string, source: WritingiAttachmentSnapshot['source'], citation?: { excerpt: string, pageNumber?: number } } | null
   /** Kept by the application for this browser session only. */
   highlightContextSelections?: Readonly<Record<string, readonly string[]>>
   onHighlightContextSelectionChange?: (tabId: string, selectedHighlightIds: string[]) => void
@@ -2706,7 +2706,8 @@ export function EditorPanel({
   const focusAfterCloseRef = useRef<string | null>(null)
   const sourceTarget = useMemo(() => {
     if (!sourceNavigation) return null
-    const { source, requestId } = sourceNavigation
+    const { source, requestId, citation } = sourceNavigation
+    if (citation) return { citation: { ...citation, requestId } }
     if (source.kind === 'pdf-highlight') return { highlight: { ...source, requestId } }
     if (source.kind === 'pdf-selection' && source.passages) return { selection: { passages: source.passages, requestId } }
     if (source.kind === 'editor-selection' && source.passage) return { editorSelection: { passage: source.passage, requestId } }
@@ -3192,6 +3193,7 @@ export function EditorPanel({
                       readPersistedPdf={readPersistedPdf}
                       highlightNavigation={sourceNavigation?.documentId === tab.id ? sourceTarget?.highlight : null}
                       selectionNavigation={sourceNavigation?.documentId === tab.id ? sourceTarget?.selection : null}
+                      citationNavigation={sourceNavigation?.documentId === tab.id ? sourceTarget?.citation : null}
                       selectedHighlightIds={highlightContextSelections[tab.id]}
                       onHighlightContextSelectionChange={onHighlightContextSelectionChange}
                       onSavedHighlightsChange={onSavedHighlightsChange}

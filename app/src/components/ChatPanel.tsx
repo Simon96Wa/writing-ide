@@ -20,6 +20,8 @@ import { MarkdownTextPrimitive } from '@assistant-ui/react-markdown'
 import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math'
 import rehypeKatex from 'rehype-katex'
+import type { Root, RootContent, PhrasingContent, Link, Text } from 'mdast'
+import type { VFile } from 'vfile'
 import 'katex/dist/katex.min.css'
 import { getSuggestionStatusLabel } from '../assistant-ui/transcript'
 import {
@@ -43,6 +45,16 @@ import {
 import { capturePassage, flashPassage, resolvePassage, type ChatPassage } from '../utils/passage-navigation'
 
 type ChatNavigationMode = 'overview' | 'thread'
+type PdfCitationNavigation = { excerpt: string, pageNumber?: number }
+type OpenChatSource = (source: WritingiAttachmentSnapshot['source'], citation?: PdfCitationNavigation) => void
+type PdfCitation = {
+  claimEnd: number
+  verified: boolean
+  source?: WritingiAttachmentSnapshot['source']
+  label?: string
+  excerpt?: string
+  pageNumber?: number
+}
 export type ImmediateSelection = WritingiAttachmentSnapshot | {
   snapshot: WritingiAttachmentSnapshot
   prompt: string
@@ -74,7 +86,7 @@ type ChatPanelProps = {
   onAddChatSelection?: (text: string, passage?: ChatPassage) => void
   getAttachmentTooltipPath?: (documentId: string) => string
   onOpenAttachmentDocument?: (documentId: string, openMode?: 'preview' | 'locked') => void
-  onOpenSource?: (source: WritingiAttachmentSnapshot['source']) => void
+  onOpenSource?: OpenChatSource
   isAttachmentSnapshotPending?: boolean
   attachmentBlockMessage?: string | null
   sendSelectionsImmediately?: boolean
@@ -95,6 +107,38 @@ export type ChatModelOption = AssistantModelOption
 const CHAT_COMPOSER_COMPACT_WIDTH = 350
 const ATTACHMENT_PREVIEW_OPEN_DELAY_MS = 50
 const CHAT_ATTACHMENT_PART_GROUP = 'group-chat-attachments' as const
+const EMPTY_PDF_CITATIONS: PdfCitation[] = []
+
+const citationRemarkPlugin = (citations: PdfCitation[]) => () => (tree: Root, file: VFile) => {
+  const raw = String(file.value)
+  const insert = (node: Root | RootContent | PhrasingContent, offset: number, index: number): boolean => {
+    if (!('children' in node) || !Array.isArray(node.children)) return false
+    const children = node.children as (RootContent | PhrasingContent)[]
+    for (let i = 0; i < children.length; i += 1) {
+      const child = children[i]
+      const start = child.position?.start.offset
+      const end = child.position?.end.offset
+      if (start === undefined || end === undefined || offset <= start || offset > end) continue
+      if (child.type !== 'link' && insert(child, offset, index)) return true
+      const marker: Link = { type: 'link', url: `https://writingi.invalid/pdf-citation/${index}`, children: [{ type: 'text', value: String(index + 1) }] }
+      if (child.type === 'text' && raw.slice(start, end) === child.value && offset < end) {
+        const left: Text = { ...child, value: child.value.slice(0, offset - start), position: child.position && { ...child.position, end: { ...child.position.end, offset } } }
+        const right: Text = { ...child, value: child.value.slice(offset - start), position: child.position && { ...child.position, start: { ...child.position.start, offset } } }
+        children.splice(i, 1, left, marker, right)
+      } else if (node.type === 'root' || node.type === 'blockquote' || node.type === 'listItem') {
+        children.splice(i + 1, 0, { type: 'paragraph', children: [marker] })
+      } else {
+        children.splice(i + 1, 0, marker)
+      }
+      return true
+    }
+    return false
+  }
+  citations.map((citation, index) => ({ citation, index }))
+    .filter(({ citation }) => Number.isSafeInteger(citation.claimEnd) && citation.claimEnd > 0 && citation.claimEnd <= raw.length)
+    .sort((a, b) => b.citation.claimEnd - a.citation.claimEnd || b.index - a.index)
+    .forEach(({ citation, index }) => { insert(tree, citation.claimEnd, index) })
+}
 
 const groupChatAttachmentParts = (part: PartState) => (
   part.type === 'data' && part.name === WRITINGI_ATTACHMENT_DATA_NAME
@@ -225,28 +269,54 @@ const ChatHydrationPlaceholder = ({ scope }: { scope: 'overview' | 'thread' }) =
   </div>
 )
 
-const ChatMessageText = () => {
+const ChatCitation = ({ citation, number, onOpenSource }: {
+  citation: PdfCitation, number: number, onOpenSource?: OpenChatSource,
+}) => {
+  const [open, setOpen] = useState(false)
+  const anchorRef = useRef<HTMLButtonElement>(null)
+  if (!citation.verified || !citation.source || !citation.excerpt || !citation.label) {
+    return <span className="chat-citation-unverified">[Unverified source]</span>
+  }
+  return <>
+    <button ref={anchorRef} type="button" className="chat-citation" aria-label={`Source ${number}`}
+      aria-description={`${citation.label}${citation.pageNumber ? `, page ${citation.pageNumber}` : ''}: ${citation.excerpt}. Excerpt verified; interpretation is not verified.`}
+      onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)}
+      onFocus={() => setOpen(true)} onBlur={() => setOpen(false)}
+      onClick={() => onOpenSource?.(citation.source!, { excerpt: citation.excerpt!, pageNumber: citation.pageNumber })}>
+      [{number}]
+    </button>
+    <FloatingPopover anchorRef={anchorRef} open={open} role="tooltip" className="chat-citation-preview">
+      <strong>{citation.label}{citation.pageNumber ? `, page ${citation.pageNumber}` : ''}</strong>
+      <p>{citation.excerpt}</p>
+      <small>Excerpt verified; interpretation is not verified.</small>
+    </FloatingPopover>
+  </>
+}
+
+const ChatMessageText = ({ onOpenSource }: { onOpenSource?: OpenChatSource }) => {
+  const citations = useAuiState((state) => {
+    const part = state.message.content.find((entry) => entry.type === 'data' && entry.name === 'pdf-citations')
+    const data = part?.type === 'data' ? part.data : null
+    return data && typeof data === 'object' && 'citations' in data && Array.isArray(data.citations)
+      ? data.citations as PdfCitation[] : EMPTY_PDF_CITATIONS
+  })
+  const remarkPlugins = useMemo(() => [remarkGfm, remarkMath, citationRemarkPlugin(citations)], [citations])
+  const markdownComponents = useMemo(() => ({
+    a: ({ children, href, ...props }: React.ComponentProps<'a'>) => {
+      const match = href?.match(/^https:\/\/writingi\.invalid\/pdf-citation\/(\d+)$/)
+      if (match && citations[Number(match[1])]) return <ChatCitation citation={citations[Number(match[1])]} number={Number(match[1]) + 1} onOpenSource={onOpenSource} />
+      return <a {...props} className="chat-markdown-link" href={href} target="_blank" rel="noopener noreferrer">{children}</a>
+    },
+  }), [citations, onOpenSource])
   return (
     <>
       <div data-aui-quote-selectable="true">
         <MarkdownTextPrimitive
           className="chat-markdown"
-          remarkPlugins={[remarkGfm, remarkMath]}
+          remarkPlugins={remarkPlugins}
           rehypePlugins={[rehypeKatex]}
           defer
-          components={{
-            a: ({ children, href, ...props }) => (
-              <a
-                {...props}
-                className="chat-markdown-link"
-                href={href}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                {children}
-              </a>
-            ),
-          }}
+          components={markdownComponents}
         />
       </div>
       <MessagePartPrimitive.InProgress>
@@ -346,7 +416,7 @@ const ChatWritingiAttachmentData = ({
   getAttachmentTooltipPath?: (documentId: string) => string
   onDocumentAttachmentClick: (documentId: string) => void
   onDocumentAttachmentDoubleClick: (documentId: string) => void
-  onOpenSource?: (source: WritingiAttachmentSnapshot['source']) => void
+  onOpenSource?: OpenChatSource
 }) => {
   const part = useMessagePartData<WritingiAttachmentSnapshot>(WRITINGI_ATTACHMENT_DATA_NAME)
   if (!part || !isWritingiAttachmentSnapshot(part.data)) return null
@@ -402,7 +472,7 @@ const ChatMessageContent = ({
   getAttachmentTooltipPath?: (documentId: string) => string
   onDocumentAttachmentClick: (documentId: string) => void
   onDocumentAttachmentDoubleClick: (documentId: string) => void
-  onOpenSource?: (source: WritingiAttachmentSnapshot['source']) => void
+  onOpenSource?: OpenChatSource
 }) => (
   <div className="chat-content">
     <MessagePrimitive.GroupedParts groupBy={groupChatAttachmentParts} indicator="empty">
@@ -413,8 +483,15 @@ const ChatMessageContent = ({
           case CHAT_ATTACHMENT_PART_GROUP:
             return <div className="chat-history-attachments" aria-label="Message attachments">{children}</div>
           case 'text':
-            return <ChatMessageText />
+            return <ChatMessageText onOpenSource={onOpenSource} />
           case 'data':
+            if (part.name === 'pdf-citations' && part.data && typeof part.data === 'object'
+              && 'citations' in part.data && Array.isArray(part.data.citations)) {
+              return part.data.citations.some((citation: unknown) => citation && typeof citation === 'object'
+                && 'claimEnd' in citation && citation.claimEnd === 0 && 'verified' in citation && citation.verified === false)
+                ? <span className="chat-citation-unverified">[Unverified source]</span>
+                : null
+            }
             if (part.name === REWRITE_SUGGESTIONS_DATA_NAME) {
               return <ChatSuggestionData staleSuggestionMessageIds={staleSuggestionMessageIds} />
             }
@@ -518,7 +595,7 @@ const ChatMessage = ({
   getAttachmentTooltipPath?: (documentId: string) => string
   onDocumentAttachmentClick: (documentId: string) => void
   onDocumentAttachmentDoubleClick: (documentId: string) => void
-  onOpenSource?: (source: WritingiAttachmentSnapshot['source']) => void
+  onOpenSource?: OpenChatSource
 }) => {
   const role = useAuiState((state) => state.message.role)
   const isCopied = useAuiState((state) => state.message.isCopied)
@@ -688,7 +765,7 @@ const ChatComposer = ({
   getAttachmentTooltipPath?: (documentId: string) => string
   onDocumentAttachmentClick: (documentId: string) => void
   onDocumentAttachmentDoubleClick: (documentId: string) => void
-  onOpenSource?: (source: WritingiAttachmentSnapshot['source']) => void
+  onOpenSource?: OpenChatSource
 }) => {
   const inputRef = useRef<HTMLTextAreaElement | null>(null)
   const attachmentStripRef = useRef<HTMLDivElement | null>(null)

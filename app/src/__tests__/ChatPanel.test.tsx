@@ -336,6 +336,47 @@ describe('immediate selection sends', () => {
 })
 
 describe('ChatPanel', () => {
+  it('reveals a saved verified PDF excerpt on focus and opens its source', async () => {
+    const user = userEvent.setup()
+    const source = { kind: 'active-document' as const, documentId: 'paper.pdf', documentKind: 'pdf' as const }
+    const onOpenSource = vi.fn()
+    renderChatPanel({ onOpenSource, messages: [{
+      id: 'answer', role: 'assistant', status: { type: 'complete', reason: 'stop' },
+      content: [
+        { type: 'text', text: '**A finding.**' },
+        { type: 'data-pdf-citations', data: { citations: [{
+          claimEnd: 14, verified: true, source, label: 'paper.pdf', excerpt: 'Original excerpt', pageNumber: 2,
+        }] } },
+      ],
+    }] })
+    const marker = await screen.findByRole('button', { name: /source 1/i })
+    marker.focus()
+    expect(await screen.findByText('Original excerpt')).toBeInTheDocument()
+    expect(screen.getByText(/paper.pdf.*2/)).toBeInTheDocument()
+    await user.keyboard('{Enter}')
+    expect(onOpenSource).toHaveBeenCalledWith(source, { excerpt: 'Original excerpt', pageNumber: 2 })
+    await user.click(marker)
+    expect(onOpenSource).toHaveBeenCalledTimes(2)
+    await user.click(screen.getByRole('button', { name: 'Copy answer' }))
+    expect(await navigator.clipboard.readText()).toBe('**A finding.**')
+  })
+
+  it('keeps internal citation syntax out of a Markdown code block', async () => {
+    renderChatPanel({ messages: [{ id: 'answer-code', role: 'assistant', status: { type: 'complete', reason: 'stop' }, content: [
+      { type: 'text', text: '```text\nsource finding\n```' },
+      { type: 'data-pdf-citations', data: { citations: [{ claimEnd: 22, verified: false }] } },
+    ] }] })
+    await screen.findByText('source finding')
+    expect(screen.queryByText(/writingi\.invalid/)).not.toBeInTheDocument()
+    expect(screen.getByText('Unverified source', { exact: false })).toBeInTheDocument()
+  })
+
+  it('shows an unverified-source indication when an attempted citation has no answer location', async () => {
+    renderChatPanel({ messages: [{ id: 'empty-answer', role: 'assistant', status: { type: 'complete', reason: 'stop' }, content: [
+      { type: 'data-pdf-citations', data: { citations: [{ claimEnd: 0, verified: false }] } },
+    ] }] })
+    expect(await screen.findByText('Unverified source', { exact: false })).toBeInTheDocument()
+  })
   beforeAll(() => {
     Object.defineProperty(HTMLElement.prototype, 'scrollTo', {
       configurable: true,

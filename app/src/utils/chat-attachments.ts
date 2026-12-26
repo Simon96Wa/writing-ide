@@ -67,6 +67,7 @@ export type WritingiAttachmentSnapshot = {
   source: WritingiAttachmentSource
   label: string
   text: string
+  pages?: { pageNumber: number, start: number, end: number }[]
 }
 
 export type PendingWritingiAttachment =
@@ -90,6 +91,7 @@ export type PendingWritingiAttachment =
 
 type PdfTextResult = {
   text: string
+  pages?: WritingiAttachmentSnapshot['pages']
 }
 
 type CaptureActiveDocumentOptions = {
@@ -208,10 +210,13 @@ export const captureActiveDocumentAttachment = async (
   })
 
   let text: string
+  let pages: WritingiAttachmentSnapshot['pages']
   if (source.documentKind === 'pdf') {
     if (!readPdfFile) return failed()
     try {
-      text = (await extractPdfText(await readPdfFile(tab.id))).text
+      const result = await extractPdfText(await readPdfFile(tab.id))
+      text = result.text
+      pages = result.pages
     } catch {
       return failed()
     }
@@ -229,6 +234,7 @@ export const captureActiveDocumentAttachment = async (
       source,
       label: tab.name,
       text,
+      ...(pages ? { pages } : {}),
     },
   }
 }
@@ -259,11 +265,12 @@ export const captureExplorerDocumentAttachment = async (
   if (!isEditableFile(document.name) && documentKind !== 'pdf') return failed()
 
   try {
-    const text = documentKind === 'pdf'
+    const result = documentKind === 'pdf'
       ? readPdfFile
-        ? (await extractPdfText(await readPdfFile(document.id))).text
-        : ''
-      : await readFile(document.id)
+        ? await extractPdfText(await readPdfFile(document.id))
+        : { text: '' }
+      : { text: await readFile(document.id) }
+    const { text, pages } = result
 
     if (!text.trim()) return failed()
 
@@ -275,6 +282,7 @@ export const captureExplorerDocumentAttachment = async (
         source,
         label: document.name,
         text,
+        ...(pages ? { pages } : {}),
       },
     }
   } catch {

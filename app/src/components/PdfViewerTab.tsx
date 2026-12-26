@@ -22,6 +22,7 @@ type PdfViewerTabProps = {
   readPersistedPdf?: (tabId: string) => Promise<File>
   highlightNavigation?: { highlightId: string, pageNumber: number, requestId: string } | null
   selectionNavigation?: { requestId: string, passages: PdfPassage[] } | null
+  citationNavigation?: { requestId: string, excerpt: string, pageNumber?: number } | null
   /** Session-only source choices, owned above the PDF.js document boundary. */
   selectedHighlightIds?: readonly string[]
   onHighlightContextSelectionChange?: (tabId: string, selectedHighlightIds: string[]) => void
@@ -579,6 +580,7 @@ export function PdfViewerTab({
   readPersistedPdf,
   highlightNavigation,
   selectionNavigation,
+  citationNavigation,
   selectedHighlightIds = EMPTY_SELECTED_HIGHLIGHT_IDS,
   onHighlightContextSelectionChange,
   onSavedHighlightsChange,
@@ -630,6 +632,7 @@ export function PdfViewerTab({
   const pendingHighlightFlashRef = useRef<{ annotationId: string, pageNumber: number } | null>(null)
   const pendingHighlightFlashTimeoutRef = useRef<number | null>(null)
   const handledHighlightNavigationRef = useRef<string | null>(null)
+  const handledCitationNavigationRef = useRef<string | null>(null)
   const annotationFlashRef = useRef<{ element: Element, className: string, timeout: number } | null>(null)
   const landingMarkerTimeoutRef = useRef<number | null>(null)
   const landingMarkerRequestRef = useRef(0)
@@ -668,12 +671,39 @@ export function PdfViewerTab({
   const [readingGuideSide, setReadingGuideSide] = useState<'left' | 'right'>('left')
   const [findQuery, setFindQuery] = useState('')
   const [findMatches, setFindMatches] = useState({ current: 0, total: 0 })
+  const [citationSearchNotice, setCitationSearchNotice] = useState<string | null>(null)
   const [isHighlightListCollapsed, setIsHighlightListCollapsed] = useState(true)
   const [highlightListStatus, setHighlightListStatus] = useState<'idle' | 'loading' | 'ready'>('idle')
   const [highlightIndex, setHighlightIndex] = useState<PdfHighlightIndex | null>(null)
   const [pdfSelection, setPdfSelection] = useState<PdfSelectionSnapshot | null>(null)
 
   const currentHighlightRevision = persistedRevision ?? 0
+
+  useEffect(() => {
+    const bus = eventBusRef.current
+    const viewer = viewerRef.current
+    if (!isActive || status !== 'ready' || !bus || !viewer || !citationNavigation
+      || handledCitationNavigationRef.current === citationNavigation.requestId) return undefined
+    handledCitationNavigationRef.current = citationNavigation.requestId
+    const { excerpt, pageNumber } = citationNavigation
+    setCitationSearchNotice(null)
+    isFindOpenRef.current = true
+    setIsFindOpen(true)
+    setFindQuery(excerpt)
+    setFindMatches({ current: 0, total: 0 })
+    const onSearchState = (event: Record<string, unknown>) => {
+      if (event.rawQuery !== excerpt || event.state !== 1) return // PDF.js FindState.NOT_FOUND
+      if (pageNumber && pageNumber <= pageCount) viewer.currentPageNumber = pageNumber
+      setCitationSearchNotice(pageNumber && pageNumber <= pageCount
+        ? `Could not locate the excerpt; opened page ${pageNumber}.`
+        : 'Could not locate the excerpt in this PDF.')
+      bus.off('updatefindcontrolstate', onSearchState)
+    }
+    bus.on('updatefindcontrolstate', onSearchState)
+    bus.dispatch('find', { source: 'WritingiFindBar', type: '', query: excerpt, phraseSearch: true,
+      caseSensitive: false, entireWord: false, highlightAll: true, findPrevious: false })
+    return () => bus.off('updatefindcontrolstate', onSearchState)
+  }, [citationNavigation, isActive, pageCount, status])
   const isHighlightListOpen = !isHighlightListCollapsed
   const savedHighlights = highlightIndex?.revision === currentHighlightRevision
     ? highlightIndex.items
@@ -1866,6 +1896,7 @@ export function PdfViewerTab({
   ] : []
 
   return <div ref={surfaceRef} className={`pdf-viewer-surface${isActive ? ' is-active' : ' is-hidden'}`} aria-hidden={!isActive}>
+    {citationSearchNotice ? <div role="status" className="panel-warning">{citationSearchNotice}</div> : null}
     <div className="pdf-viewer-toolbar" role="toolbar" aria-label="PDF reader controls">
       <div className="pdf-viewer-toolbar-controls">
         <button type="button" className={`editor-toolbar-button pdf-toolbar-find${isFindOpen ? ' is-active' : ''}`} aria-label="Find in PDF" aria-pressed={isFindOpen} data-tooltip={isFindOpen ? 'Close Find' : 'Find in PDF'} onClick={() => isFindOpen ? closeFind() : openFind()}>

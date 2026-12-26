@@ -689,6 +689,7 @@ function App({
     documentId: string
     requestId: string
     source: WritingiAttachmentSnapshot['source']
+    citation?: { excerpt: string, pageNumber?: number }
   } | null>(null)
   const sourceRequestRef = useRef(0)
   const attachmentCaptureGenerationRef = useRef(0)
@@ -2405,7 +2406,7 @@ function App({
     }, openMode, false)
   }, [fileLookup, handleOpenFile])
 
-  const handleOpenSource = useCallback(async (source: WritingiAttachmentSnapshot['source']) => {
+  const handleOpenSource = useCallback(async (source: WritingiAttachmentSnapshot['source'], citation?: { excerpt: string, pageNumber?: number }) => {
     const request = ++sourceRequestRef.current
     setSourceNavigation(null)
     const { documentId } = source
@@ -2416,7 +2417,7 @@ function App({
       kind: 'file',
     }, 'preview', false)
     if (request === sourceRequestRef.current && openTabsRef.current.some((tab) => tab.id === documentId)) {
-      setSourceNavigation({ documentId, source, requestId: globalThis.crypto.randomUUID() })
+      setSourceNavigation({ documentId, source, citation, requestId: globalThis.crypto.randomUUID() })
     }
   }, [fileLookup, handleOpenFile])
 

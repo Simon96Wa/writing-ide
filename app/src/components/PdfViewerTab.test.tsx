@@ -304,6 +304,14 @@ describe('PdfViewerTab', () => {
     expect(linkServiceInstances[0].externalLinkTarget).toBe(2)
   })
 
+  it('searches a cited excerpt and falls back to its physical page when PDF.js cannot locate it', async () => {
+    render(<PdfViewerTab tab={tab('paper.pdf')} isActive citationNavigation={{ requestId: 'citation-1', excerpt: 'Original excerpt', pageNumber: 2 }} />)
+    await waitFor(() => expect(viewerInstances[0]?.eventBus.dispatch).toHaveBeenCalledWith('find', expect.objectContaining({ query: 'Original excerpt' })))
+    act(() => viewerInstances[0].eventBus.dispatch('updatefindcontrolstate', { state: 1, rawQuery: 'Original excerpt', matchesCount: { current: 0, total: 0 } }))
+    expect(viewerInstances[0].currentPageNumber).toBe(2)
+    expect(await screen.findByText(/could not locate the excerpt/i)).toBeInTheDocument()
+  })
+
   it('returns to the entry position after named and explicit internal PDF links', async () => {
     const onPdfMutation = vi.fn()
     render(<PdfViewerTab tab={tab('linked-citations.pdf')} isActive onPdfMutation={onPdfMutation} />)

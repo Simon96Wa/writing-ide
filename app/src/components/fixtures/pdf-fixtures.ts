@@ -6,7 +6,7 @@ const escapePdfString = (value: string) => value.replace(/[\\()]/g, '\\$&').repl
  * A small, self-contained PDF fixture. It deliberately uses only standard PDF
  * objects so browser tests can exercise local bytes without a server fixture.
  */
-export function createLocalMultiPagePdfFixture() {
+export function createLocalMultiPagePdfFixture(splitFirstPage = false) {
   const pages = [
     'First local PDF fixture page.',
     'Second local PDF fixture page.',
@@ -19,7 +19,9 @@ export function createLocalMultiPagePdfFixture() {
     ...pages.flatMap((page, index) => {
       const pageObjectNumber = 3 + index * 2
       const contentObjectNumber = pageObjectNumber + 1
-      const stream = `BT /F1 18 Tf 72 720 Td (${escapePdfString(page)}) Tj ET`
+      const stream = splitFirstPage && index === 0
+        ? 'BT /F1 18 Tf 72 720 Td (First local) Tj 0 -24 Td (PDF fixture page.) Tj ET'
+        : `BT /F1 18 Tf 72 720 Td (${escapePdfString(page)}) Tj ET`
       return [
         `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 ${fontObjectNumber} 0 R >> >> /Contents ${contentObjectNumber} 0 R >>`,
         `<< /Length ${encoder.encode(stream).length} >>\nstream\n${stream}\nendstream`,
