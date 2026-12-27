@@ -1,7 +1,7 @@
 import { Extension } from '@tiptap/core'
 import { Plugin, PluginKey, type EditorState, type Transaction } from '@tiptap/pm/state'
-import { Decoration, DecorationSet } from '@tiptap/pm/view'
-import type { Node as ProseMirrorNode } from '@tiptap/pm/model'
+import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view'
+import { Fragment, type Node as ProseMirrorNode } from '@tiptap/pm/model'
 import { resolveSuggestionBatch } from './matcher'
 import { suggestionStore } from './store'
 import type { Suggestion } from './types'
@@ -29,12 +29,14 @@ export type SuggestionRange = {
   to: number
 }
 
+// [from, split) is the writer's original, [split, to) is pending Markdown.
+type ReviewRange = SuggestionRange & { split: number }
+
 type SuggestionPluginState = {
   decorations: DecorationSet
-  ranges: Record<string, SuggestionRange>
+  ranges: Record<string, ReviewRange>
 }
 
-const EMPTY_DROPS: DropStats = { ids: [], missing: 0, ambiguous: 0 }
 export const SKIP_SUGGESTION_TEXT_SYNC_META = 'skipSuggestionTextSync'
 
 const suggestionPluginKey = new PluginKey<SuggestionPluginState>('suggestionDecorations')
@@ -69,7 +71,7 @@ const buildTextIndexMap = (doc: ProseMirrorNode, blockSeparator = '\n'): TextInd
 }
 
 const getDocTextInRange = (doc: ProseMirrorNode, from: number, to: number): string =>
-  doc.textBetween(from, to, '\n')
+  doc.textBetween(from, to, '\n', '\n')
 
 export const buildWarningMessage = (stats: DropStats): string | null => {
   if (!stats.ids.length) return null
@@ -164,196 +166,27 @@ export const resolveSuggestions = (
   return { resolved, drops }
 }
 
-const mapRangesThroughTransaction = (
-  ranges: Record<string, SuggestionRange>,
-  tr: Transaction,
-): Record<string, SuggestionRange> => {
-  const nextRanges: Record<string, SuggestionRange> = {}
-
-  Object.entries(ranges).forEach(([id, range]) => {
-    const from = tr.mapping.map(range.from, -1)
-    const to = tr.mapping.map(range.to, 1)
-    if (Number.isNaN(from) || Number.isNaN(to) || to <= from) {
-      return
-    }
-    nextRanges[id] = { from, to }
-  })
-
-  return nextRanges
-}
-
-const resolveMissingRanges = (
-  doc: ProseMirrorNode,
-  suggestions: Suggestion[],
-  currentRanges: Record<string, SuggestionRange>,
-): { ranges: Record<string, SuggestionRange>; drops: DropStats } => {
-  const unresolved = suggestions.filter((suggestion) => !currentRanges[suggestion.id])
-  if (!unresolved.length) {
-    return { ranges: currentRanges, drops: EMPTY_DROPS }
-  }
-
-  const { resolved, drops } = resolveSuggestions(doc, unresolved, {
-    occupiedRanges: Object.values(currentRanges),
-  })
-  const nextRanges = { ...currentRanges }
-  resolved.forEach(({ suggestion, from, to }) => {
-    nextRanges[suggestion.id] = { from, to }
-  })
-
-  return { ranges: nextRanges, drops }
-}
-
-const buildDecorations = (
-  doc: ProseMirrorNode,
-  suggestions: Suggestion[],
-  enabled: boolean,
-  ranges: Record<string, SuggestionRange>,
-  activeSuggestionId: string | null,
-): DecorationSet => {
-  if (!enabled || !suggestions.length) {
-    return DecorationSet.empty
-  }
-
-  const decorations: Decoration[] = []
-
-  suggestions.forEach((suggestion) => {
-    const range = ranges[suggestion.id]
-    if (!range) {
-      return
-    }
-    const isActive = suggestion.id === activeSuggestionId
-
-    decorations.push(
-      Decoration.inline(range.from, range.to, {
-        class: `suggestion-delete${isActive ? ' is-active' : ''}`,
-        'data-suggestion-id': suggestion.id,
-        'data-suggestion-reason': suggestion.reason,
-        'data-suggestion-author': suggestion.author,
-        'data-suggestion-active': isActive ? 'true' : 'false',
-      }),
-    )
-
-    const getReplacementWidth = (value: string) => {
-      const longestLineLength = value
-        .split(/\r?\n/)
-        .reduce((longest, line) => Math.max(longest, line.length), 0)
-
-      return `${Math.min(48, Math.max(12, longestLineLength + 1))}ch`
-    }
-
-    decorations.push(
-      Decoration.widget(
-        range.to,
-        () => {
-          const textarea = document.createElement('textarea')
-          const syncTextareaSize = () => {
-            textarea.style.width = getReplacementWidth(textarea.value)
-            textarea.style.height = '0px'
-            textarea.style.height = `${textarea.scrollHeight}px`
-          }
-
-          textarea.className = 'suggestion-insert'
-          textarea.dataset.suggestionId = suggestion.id
-          textarea.dataset.suggestionReason = suggestion.reason
-          textarea.dataset.suggestionAuthor = suggestion.author
-          textarea.value = suggestion.textReplacement
-          textarea.rows = 1
-          textarea.wrap = 'soft'
-          textarea.setAttribute('aria-label', `Suggestion replacement ${suggestion.id}`)
-          syncTextareaSize()
-          requestAnimationFrame(syncTextareaSize)
-          requestAnimationFrame(() => requestAnimationFrame(syncTextareaSize))
-          textarea.addEventListener('input', () => {
-            syncTextareaSize()
-          })
-          textarea.addEventListener('focus', () => {
-            syncTextareaSize()
-          })
-          textarea.addEventListener('change', () => {
-            suggestionStore.updateSuggestionReplacement(suggestion.id, textarea.value)
-          })
-          textarea.addEventListener('blur', () => {
-            suggestionStore.updateSuggestionReplacement(suggestion.id, textarea.value)
-          })
-          return textarea
-        },
-        {
-          key: suggestion.id,
-          side: 1,
-          ignoreSelection: true,
-          stopEvent: (event) => event.target instanceof HTMLTextAreaElement,
-        },
-      ),
-    )
-  })
-
-  return DecorationSet.create(doc, decorations)
-}
-
-const computePluginState = (
-  doc: ProseMirrorNode,
-  suggestions: Suggestion[],
-  enabled: boolean,
-  ranges: Record<string, SuggestionRange>,
-  activeSuggestionId: string | null,
-): { state: SuggestionPluginState; drops: DropStats } => {
-  if (!enabled) {
-    return {
-      state: {
-        decorations: DecorationSet.empty,
-        ranges,
-      },
-      drops: EMPTY_DROPS,
-    }
-  }
-
-  const filteredRanges: Record<string, SuggestionRange> = {}
-  suggestions.forEach((suggestion) => {
-    const range = ranges[suggestion.id]
-    if (range) {
-      filteredRanges[suggestion.id] = range
-    }
-  })
-
-  const { ranges: resolvedRanges, drops } = resolveMissingRanges(doc, suggestions, filteredRanges)
-  return {
-    state: {
-      decorations: buildDecorations(doc, suggestions, enabled, resolvedRanges, activeSuggestionId),
-      ranges: resolvedRanges,
-    },
-    drops,
-  }
-}
-
-const syncSuggestionDeleteText = (
-  doc: ProseMirrorNode,
-  suggestions: Suggestion[],
-  ranges: Record<string, SuggestionRange>,
-) => {
-  suggestions.forEach((suggestion) => {
-    const range = ranges[suggestion.id]
-    if (!range) return
-    const currentText = getDocTextInRange(doc, range.from, range.to)
-    if (currentText !== suggestion.textToReplace) {
-      suggestionStore.updateSuggestionTextToReplace(suggestion.id, currentText)
-    }
-  })
-}
-
-export const getSuggestionRanges = (state: EditorState): Record<string, SuggestionRange> =>
+export const getSuggestionRanges = (state: EditorState): Record<string, ReviewRange> =>
   suggestionPluginKey.getState(state)?.ranges ?? {}
+
+// Both the matcher and Markdown consumers see the same Document. Delete
+// pending insertions on an undispatched transaction to retain position maps.
+export const documentWithoutProposals = (state: EditorState, ids?: string[]) => {
+  const tr = state.tr.setMeta('addToHistory', false).setMeta(suggestionPluginKey, { projection: true })
+  Object.entries(getSuggestionRanges(state))
+    .filter(([id]) => !ids || ids.includes(id))
+    .sort(([, a], [, b]) => b.to - a.to)
+    .forEach(([, { split, to }]) => {
+      if (split < to) tr.delete(split, to)
+    })
+  return tr
+}
 
 export const refreshSuggestionDecorations = (
   editorState: EditorState,
   dispatch: (tr: Transaction) => void,
-  options?: { reanchor?: boolean },
 ) => {
-  dispatch(
-    editorState.tr.setMeta(suggestionPluginKey, {
-      refresh: true,
-      reanchor: options?.reanchor ?? false,
-    }),
-  )
+  dispatch(editorState.tr.setMeta(suggestionPluginKey, { refresh: true }).setMeta('preventUpdate', true))
 }
 
 export const suggestionDecorationsExtension = Extension.create<{
@@ -362,63 +195,189 @@ export const suggestionDecorationsExtension = Extension.create<{
   getSuggestions?: () => Suggestion[]
 }>({
   name: 'suggestionDecorations',
-  addOptions() {
-    return {
-      isEnabled: undefined,
-      getActiveSuggestionId: undefined,
-      getSuggestions: undefined,
-    }
-  },
   addProseMirrorPlugins() {
-    const isEnabled = this.options.isEnabled ?? (() => true)
-    const getActiveSuggestionId = this.options.getActiveSuggestionId ?? (() => null)
+    const { isEnabled, getActiveSuggestionId } = this.options
+    // At a shared boundary PM positions alone can't distinguish the last
+    // original character from the first proposed one. Keep the native caret
+    // side while ProseMirror processes the browser's DOM changes.
+    let editorView: EditorView | undefined
+    let proposalId: string | undefined
+    const trackCaret = (view: EditorView) => {
+      const node = view.dom.ownerDocument.getSelection()?.focusNode
+      if (!node || !view.dom.contains(node)) return
+      const element = node instanceof HTMLElement ? node : node.parentElement
+      proposalId = element?.closest<HTMLElement>('.suggestion-insert')?.dataset.suggestionId
+    }
     const getSuggestions = this.options.getSuggestions ?? (() => suggestionStore.getState().suggestions)
-    const recompute = (
-      doc: ProseMirrorNode,
-      ranges: Record<string, SuggestionRange>,
-    ): SuggestionPluginState => {
-      const suggestions = getSuggestions()
-      const result = computePluginState(doc, suggestions, isEnabled(), ranges, getActiveSuggestionId())
-      if (result.drops.ids.length) {
-        suggestionStore.discardSuggestions(result.drops.ids)
-        const warning = buildWarningMessage(result.drops)
-        if (warning) {
-          suggestionStore.setWarning(warning)
+    const refresh = (state: EditorState) => {
+      const current = getSuggestionRanges(state)
+      const suggestions = isEnabled?.() === false ? [] : getSuggestions()
+      const wanted = new Set(suggestions.map(item => item.id))
+      const removed = Object.keys(current).filter(id => !wanted.has(id))
+      const added = suggestions.filter(item => !current[item.id])
+      const tr = documentWithoutProposals(state, removed)
+      const ranges: Record<string, ReviewRange> = {}
+      for (const [id, range] of Object.entries(current)) {
+        if (!wanted.has(id)) continue
+        ranges[id] = {
+          from: tr.mapping.map(range.from),
+          split: tr.mapping.map(range.split),
+          to: tr.mapping.map(range.to),
         }
       }
-      return result.state
+      if (added.length) {
+        const clean = documentWithoutProposals(state)
+        const { resolved, drops } = resolveSuggestions(clean.doc, added, {
+          occupiedRanges: Object.entries(current).filter(([id]) => wanted.has(id)).map(([, range]) => ({
+            from: clean.mapping.map(range.from),
+            to: clean.mapping.map(range.split),
+          })),
+        })
+        const restore = clean.mapping.invert()
+        for (const { suggestion, from, to } of resolved.sort((a, b) => b.to - a.to)) {
+          const start = tr.mapping.map(restore.map(from, 1))
+          const split = tr.mapping.map(restore.map(to, -1))
+          const parent = tr.doc.resolve(split).parent
+          const content = parent.type.spec.code
+            ? Fragment.from(suggestion.textReplacement ? state.schema.text(suggestion.textReplacement) : null)
+            : Fragment.fromArray(suggestion.textReplacement.split(/\r?\n/).flatMap((line, i) => [
+                ...(i ? [state.schema.nodes.hardBreak.create()] : []),
+                ...(line ? [state.schema.text(line)] : []),
+              ]))
+          if (!parent.isTextblock || !parent.type.validContent(parent.content.append(content))) {
+            drops.ids.push(suggestion.id)
+            drops.missing += 1
+            continue
+          }
+          if (content.size) tr.insert(split, content)
+          for (const range of Object.values(ranges)) {
+            if (range.from >= split) {
+              range.from += content.size
+              range.split += content.size
+              range.to += content.size
+            }
+          }
+          ranges[suggestion.id] = { from: start, split, to: split + content.size }
+        }
+        if (drops.ids.length) {
+          suggestionStore.discardSuggestions(drops.ids)
+          suggestionStore.setWarning(buildWarningMessage(drops))
+        }
+      }
+      return tr.setMeta(suggestionPluginKey, { ranges }).setMeta('preventUpdate', true)
     }
 
     return [
-      new Plugin({
+      new Plugin<SuggestionPluginState>({
         key: suggestionPluginKey,
-        state: {
-          init: (_, state) => recompute(state.doc, {}),
-          apply: (tr, value, _oldState, newState) => {
-            const meta = tr.getMeta(suggestionPluginKey) as { refresh?: boolean; reanchor?: boolean } | undefined
-            if (tr.docChanged || meta?.refresh) {
-              const nextRanges = meta?.reanchor
-                ? {}
-                : tr.docChanged
-                  ? mapRangesThroughTransaction(value.ranges, tr)
-                  : value.ranges
-              if (tr.docChanged && tr.getMeta(SKIP_SUGGESTION_TEXT_SYNC_META) !== true) {
-                syncSuggestionDeleteText(newState.doc, getSuggestions(), nextRanges)
-              }
-              return recompute(newState.doc, nextRanges)
+        appendTransaction: (transactions, _, state) =>
+          transactions.some(tr => tr.getMeta(suggestionPluginKey)?.refresh) ? refresh(state) : null,
+        filterTransaction(tr, state) {
+          if (!tr.docChanged || tr.getMeta(suggestionPluginKey) || tr.getMeta(SKIP_SUGGESTION_TEXT_SYNC_META)) return true
+          const current = getSuggestionRanges(state)
+          if (!Object.keys(current).length) return true
+          const caret = proposalId
+          if (editorView) trackCaret(editorView)
+          for (const [id, { split, to }] of Object.entries(current)) {
+            if (split === to) continue
+            let inside = false
+            let outside = false
+            tr.mapping.maps.forEach((map, i) => {
+              const prior = tr.mapping.slice(0, i)
+              const start = prior.map(split, -1)
+              const end = prior.map(to, 1)
+              map.forEach((from, until) => {
+                if (from >= start && until <= end && (from !== until || from > start || proposalId === id || caret === id)) inside = true
+                else if (from < end && until > start) inside = outside = true
+                else outside = true
+              })
+            })
+            if (inside && outside) return false
+            if (inside) {
+              const nextStart = tr.doc.resolve(tr.mapping.map(split, -1))
+              const nextEnd = tr.doc.resolve(tr.mapping.map(to, 1))
+              if (!nextStart.sameParent(nextEnd)) return false
+              tr.setMeta('addToHistory', false).setMeta(suggestionPluginKey, { editing: id })
             }
-            return value
+          }
+          return true
+        },
+        state: {
+          init: () => ({ decorations: DecorationSet.empty, ranges: {} }),
+          apply: (tr, value) => {
+            if (tr.getMeta(SKIP_SUGGESTION_TEXT_SYNC_META)) return { decorations: DecorationSet.empty, ranges: {} }
+            const meta = tr.getMeta(suggestionPluginKey)
+            if (!tr.docChanged && !meta?.ranges) return value
+            const ranges: Record<string, ReviewRange> = meta?.ranges ?? {}
+            if (!meta?.ranges) {
+              for (const [id, { from, split, to }] of Object.entries(value.ranges)) {
+                const editing = meta?.editing === id
+                const nextSplit = tr.mapping.map(split, editing ? -1 : 1)
+                ranges[id] = {
+                  from: Math.min(tr.mapping.map(from, -1), nextSplit),
+                  split: nextSplit,
+                  to: Math.max(nextSplit, tr.mapping.map(to, editing ? 1 : -1)),
+                }
+              }
+            }
+            const decorations: Decoration[] = []
+            for (const suggestion of getSuggestions()) {
+              const range = ranges[suggestion.id]
+              if (!range) continue
+              const isActive = suggestion.id === getActiveSuggestionId?.()
+              const attrs = {
+                'data-suggestion-id': suggestion.id,
+                'data-suggestion-reason': suggestion.reason,
+                'data-suggestion-author': suggestion.author,
+                'data-suggestion-active': String(isActive),
+              }
+              decorations.push(
+                Decoration.inline(range.from, range.split, { ...attrs, class: isActive ? 'suggestion-delete is-active' : 'suggestion-delete' }),
+                Decoration.inline(range.split, range.to, { ...attrs, class: isActive ? 'suggestion-insert is-active' : 'suggestion-insert' }),
+              )
+            }
+            return { ranges, decorations: DecorationSet.create(tr.doc, decorations) }
           },
         },
         props: {
-          decorations: (state) => suggestionPluginKey.getState(state)?.decorations ?? DecorationSet.empty,
+          handleKeyDown(view, event) {
+            if (event.key !== 'Enter' || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return false
+            const { from, to } = view.state.selection
+            const inside = Object.entries(getSuggestionRanges(view.state)).some(([id, range]) =>
+              from >= range.split && to <= range.to && (from > range.split || proposalId === id))
+            if (!inside) return false
+            const { schema, tr } = view.state
+            view.dispatch(tr.replaceSelectionWith(schema.nodes.hardBreak.create()))
+            return true
+          },
+          decorations: state => suggestionPluginKey.getState(state)?.decorations,
         },
-        view: (view) => {
-          const unsubscribe = suggestionStore.subscribe(() => {
-            refreshSuggestionDecorations(view.state, view.dispatch)
-          })
+        view: view => {
+          editorView = view
+          const track = () => trackCaret(view)
+          const owner = view.dom.ownerDocument
+          owner.addEventListener('selectionchange', track)
+          view.dom.addEventListener('beforeinput', track)
+          const unsubscribe = suggestionStore.subscribe(() => refreshSuggestionDecorations(view.state, view.dispatch))
           return {
-            destroy: unsubscribe,
+            destroy: () => {
+              editorView = undefined
+              owner.removeEventListener('selectionchange', track)
+              view.dom.removeEventListener('beforeinput', track)
+              unsubscribe()
+            },
+            update: (next, prev) => {
+              if (next.state.doc === prev.doc) return
+              const ranges = getSuggestionRanges(next.state)
+              for (const item of getSuggestions()) {
+                const range = ranges[item.id]
+                if (!range) continue
+                const original = getDocTextInRange(next.state.doc, range.from, range.split)
+                const proposed = getDocTextInRange(next.state.doc, range.split, range.to)
+                if (original !== item.textToReplace) suggestionStore.updateSuggestionTextToReplace(item.id, original)
+                if (proposed !== item.textReplacement) suggestionStore.updateSuggestionReplacement(item.id, proposed)
+              }
+            },
           }
         },
       }),

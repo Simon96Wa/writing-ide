@@ -4,6 +4,7 @@ import { EditorContent, useEditor, useEditorState, type Editor } from '@tiptap/r
 import { BubbleMenu } from '@tiptap/react/menus'
 import { AllSelection, Plugin, TextSelection, type EditorState } from '@tiptap/pm/state'
 import { Fragment, type Node as ProseMirrorNode } from '@tiptap/pm/model'
+import { closeHistory } from '@tiptap/pm/history'
 import { canJoin } from '@tiptap/pm/transform'
 import { CharacterCount, Placeholder } from '@tiptap/extensions'
 import { ListItem, TaskItem, TaskList } from '@tiptap/extension-list'
@@ -29,7 +30,7 @@ import {
   buildWarningMessage,
   getSuggestionRanges,
   refreshSuggestionDecorations,
-  resolveSuggestions,
+  documentWithoutProposals,
   suggestionDecorationsExtension,
 } from '../suggestions/apply'
 import { suggestionStore } from '../suggestions/store'
@@ -1277,32 +1278,38 @@ const EditorToolbar = ({
   )
 }
 
+const documentMarkdown = (editor: Editor) => {
+  if (!Object.keys(getSuggestionRanges(editor.state)).length) return editor.getMarkdown()
+  const { doc } = documentWithoutProposals(editor.state)
+  return editor.markdown?.serialize(doc.toJSON()) ?? ''
+}
+
 const applySuggestionChanges = (
   editor: Editor,
   suggestions: Suggestion[],
 ): { appliedIds: string[]; droppedIds: string[]; warning: string | null } => {
-  const editorRoot = editor.view.dom
   const liveRanges = getSuggestionRanges(editor.state)
-  const resolvedFromRanges = suggestions.flatMap((suggestion) => {
+  const resolved = suggestions.flatMap((suggestion) => {
     const range = liveRanges[suggestion.id]
     if (!range) return []
-    return [{ suggestion, from: range.from, to: range.to }]
+    return [{ suggestion, from: range.from, to: range.split }]
   })
-  const unresolvedSuggestions = suggestions.filter((suggestion) => !liveRanges[suggestion.id])
-  const fallback = unresolvedSuggestions.length
-    ? resolveSuggestions(editor.state.doc, unresolvedSuggestions, {
-        occupiedRanges: resolvedFromRanges.map(({ from, to }) => ({ from, to })),
-      })
-    : { resolved: [], drops: { ids: [], missing: 0, ambiguous: 0 } }
-  const resolved = [...resolvedFromRanges, ...fallback.resolved]
-  const drops = fallback.drops
-  const transaction = editor.state.tr
+  const appliedIds = resolved.map(({ suggestion }) => suggestion.id)
+  const missing = suggestions.filter((item) => !liveRanges[item.id]).map((item) => item.id)
+  const preview = documentWithoutProposals(editor.state, appliedIds)
+  // Remove the previews outside history first, so undo restores only originals.
+  // Validate the full batch before dispatching either transaction.
+  const projected = editor.state.apply(preview)
+  if (!projected.doc.eq(preview.doc)) {
+    return { appliedIds: [], droppedIds: [], warning: 'The suggestion overlaps a locked range.' }
+  }
+  const transaction = closeHistory(projected.tr)
 
   const replaceWithSuggestionContent = (replacement: string, from: number, to: number) => {
     const parsed = editor.markdown?.parse(replacement)
-    if (!parsed) {
+    if (!parsed || !replacement) {
       transaction.insertText(replacement, from, to)
-      return
+      return true
     }
 
     const parsedDocument = editor.schema.nodeFromJSON(parsed)
@@ -1311,7 +1318,7 @@ const applySuggestionChanges = (
 
     if (isInlineParagraph) {
       transaction.replaceWith(from, to, parsedDocument.firstChild!.content)
-      return
+      return true
     }
 
     const $from = transaction.doc.resolve(from)
@@ -1322,32 +1329,24 @@ const applySuggestionChanges = (
       $to.parent.isTextblock &&
       $to.parentOffset === $to.parent.content.size
 
-    if (replacesWholeTextblocks) {
-      transaction.replaceWith(from - 1, to + 1, parsedDocument.content)
-      return
+    if (!replacesWholeTextblocks) return false
+    transaction.replaceWith(from - 1, to + 1, parsedDocument.content)
+    return true
+  }
+
+  for (const { suggestion, from, to } of resolved.sort((left, right) => right.from - left.from)) {
+    if (!replaceWithSuggestionContent(suggestion.textReplacement, preview.mapping.map(from), preview.mapping.map(to))) {
+      return { appliedIds: [], droppedIds: [], warning: 'This Markdown suggestion requires whole paragraphs.' }
     }
-
-    transaction.insertText(replacement, from, to)
   }
 
-  resolved
-    .slice()
-    .sort((left, right) => right.from - left.from)
-    .forEach(({ suggestion, from, to }) => {
-      const liveReplacement = editorRoot.querySelector<HTMLTextAreaElement>(
-        `.suggestion-insert[data-suggestion-id="${CSS.escape(suggestion.id)}"]`,
-      )
-      replaceWithSuggestionContent(liveReplacement?.value ?? suggestion.textReplacement, from, to)
-    })
-
-  if (transaction.docChanged) {
-    editor.view.dispatch(transaction)
-  }
+  if (preview.docChanged) editor.view.dispatch(preview)
+  if (transaction.docChanged) editor.view.dispatch(transaction)
 
   return {
-    appliedIds: resolved.map(({ suggestion }) => suggestion.id),
-    droppedIds: drops.ids,
-    warning: buildWarningMessage(drops),
+    appliedIds,
+    droppedIds: missing,
+    warning: buildWarningMessage({ ids: missing, missing: missing.length, ambiguous: 0 }),
   }
 }
 
@@ -1643,7 +1642,7 @@ const TabEditor = ({
       const countWords = editor.storage.characterCount?.words
       if (!countWords) return
 
-      const nextWordCount = countWords()
+      const nextWordCount = countWords({ node: documentWithoutProposals(editor.state).doc })
       setWordCount((current) => current === nextWordCount ? current : nextWordCount)
     }
 
@@ -1754,7 +1753,7 @@ const TabEditor = ({
 
   useEffect(() => {
     if (!editor) return
-    const current = editor.getMarkdown?.() ?? ''
+    const current = documentMarkdown(editor)
     if (tab.content === lastEmittedContentRef.current) {
       refreshSuggestionDecorations(editor.state, editor.view.dispatch)
       return
@@ -1767,7 +1766,7 @@ const TabEditor = ({
         .setContent(tab.content, { emitUpdate: false, contentType: 'markdown' })
         .run()
       lastEmittedContentRef.current = tab.content
-      refreshSuggestionDecorations(editor.state, editor.view.dispatch, { reanchor: true })
+      refreshSuggestionDecorations(editor.state, editor.view.dispatch)
     }
   }, [editor, tab.content])
 
@@ -1776,9 +1775,9 @@ const TabEditor = ({
       // Tiptap can normalize the loaded Markdown while it creates or reactivates
       // an editor. That is editor setup, not a user edit, so establish the
       // editor's current serialization as the baseline before subscribing.
-      lastEmittedContentRef.current = editor.getMarkdown()
+      lastEmittedContentRef.current = documentMarkdown(editor)
       const handler = () => {
-        const nextContent = editor.getMarkdown()
+        const nextContent = documentMarkdown(editor)
         if (nextContent === lastEmittedContentRef.current) {
           return
         }
@@ -1813,9 +1812,12 @@ const TabEditor = ({
     if (!editor || !isActive || !selectionNavigation || handledSelectionNavigationRef.current === selectionNavigation.requestId) return
     const frame = requestAnimationFrame(() => {
       if (editor.isDestroyed) return
-      const { from, to, fingerprint: expectedFingerprint } = selectionNavigation.passage
-      const { doc } = editor.state
-      if (to > doc.content.size || fingerprint(doc.toString()) !== expectedFingerprint) return
+      const passage = selectionNavigation.passage
+      const clean = documentWithoutProposals(editor.state)
+      if (passage.to > clean.doc.content.size || fingerprint(clean.doc.toString()) !== passage.fingerprint) return
+      const positions = clean.mapping.invert()
+      const from = positions.map(passage.from, 1)
+      const to = positions.map(passage.to, -1)
       const start = editor.view.domAtPos(from, 1)
       const end = editor.view.domAtPos(to, -1)
       const range = document.createRange()
@@ -2116,7 +2118,7 @@ const TabEditor = ({
     }
 
     const target = event.target instanceof HTMLElement ? event.target : null
-    if (target?.closest('.ProseMirror, .suggestion-hover-card, .suggestion-insert')) {
+    if (target?.closest('.ProseMirror, .suggestion-hover-card')) {
       return
     }
 
@@ -2217,21 +2219,23 @@ const TabEditor = ({
   }
 
   const handleAddSelectionToChat = () => {
-    const { from, to } = editor.state.selection
-    const text = from !== to ? editor.state.doc.textBetween(from, to, '\n') : ''
+    const clean = documentWithoutProposals(editor.state)
+    const { from, to } = clean.selection
+    const text = from !== to ? clean.doc.textBetween(from, to, '\n') : ''
     if (!text.trim()) return
 
     onAddSelectionToChat?.({
       documentId: tab.id,
       documentName: tab.name,
       text,
-      passage: { from, to, fingerprint: fingerprint(editor.state.doc.toString()) },
+      passage: { from, to, fingerprint: fingerprint(clean.doc.toString()) },
     })
   }
 
   const handleSendBubbleActionToChat = (actionId: string) => {
-    const { from, to } = editor.state.selection
-    const text = from !== to ? editor.state.doc.textBetween(from, to, '\n') : ''
+    const clean = documentWithoutProposals(editor.state)
+    const { from, to } = clean.selection
+    const text = from !== to ? clean.doc.textBetween(from, to, '\n') : ''
     if (!text.trim() || !isAssistantAvailable) return
     onSendBubbleActionToChat?.(actionId, { documentId: tab.id, documentName: tab.name, text })
   }

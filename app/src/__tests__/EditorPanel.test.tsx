@@ -1336,6 +1336,20 @@ describe('EditorPanel suggestion review actions', () => {
     expect(onContentChange).toHaveBeenCalledWith('tab-1', 'The swift brown fox jumps.')
   })
 
+  it('keeps a partial-block table proposal open without changing saved Markdown', async () => {
+    const onContentChange = vi.fn()
+    const { container } = renderEditorPanel('The quick brown fox jumps.', onContentChange)
+    suggestionStore.addSuggestions([{
+      textBefore: 'The ', textToReplace: 'quick', textAfter: ' brown',
+      textReplacement: '| A | B |\n| --- | --- |\n| a | b |', reason: 'Unsupported range',
+    }])
+    await waitForSuggestionCount(container, 1)
+    await userEvent.setup().click(screen.getByRole('button', { name: /accept all suggestions/i }))
+    expect(suggestionStore.getState().warning).toContain('whole paragraphs')
+    expect(container.querySelector('.suggestion-delete')).toHaveTextContent('quick')
+    expect(onContentChange).not.toHaveBeenCalled()
+  })
+
   it('accepts task-list Markdown suggestions into editable checklists', async () => {
     const user = userEvent.setup()
     const { container } = renderEditorPanel('Replace this checklist item.')
@@ -1396,7 +1410,7 @@ describe('EditorPanel suggestion review actions', () => {
     expect(container.querySelector('.suggestion-delete')).toHaveAttribute('data-suggestion-active', 'false')
   })
 
-  it('selects a suggestion from its replacement field and transfers review focus to the card', async () => {
+  it('selects a suggestion from its inline replacement and transfers review focus to the card', async () => {
     const user = userEvent.setup()
     const { container } = renderEditorPanel('The quick brown fox jumps.')
     suggestionStore.addSuggestions([{
@@ -1404,7 +1418,7 @@ describe('EditorPanel suggestion review actions', () => {
     }])
 
     await waitForSuggestionCount(container, 1)
-    await user.click(container.querySelector('.suggestion-insert') as HTMLTextAreaElement)
+    await user.click(container.querySelector('.suggestion-insert') as HTMLElement)
 
     const card = await screen.findByRole('dialog', { name: /suggestion details/i })
     expect(card).toHaveFocus()
@@ -1504,12 +1518,14 @@ describe('EditorPanel suggestion review actions', () => {
 
     await waitForSuggestionCount(container, 1)
     await user.click(container.querySelector('.suggestion-delete') as HTMLElement)
-    const replacement = container.querySelector('.suggestion-insert') as HTMLTextAreaElement
+    const replacement = container.querySelector('.suggestion-insert') as HTMLElement
     await user.click(replacement)
-    await user.keyboard('ar')
+    const textbox = screen.getByRole('textbox', { name: /editor for draft\.md/i })
+    selectEditorText(textbox, 'swift')
+    await user.keyboard('swiftar')
 
-    expect(replacement).toHaveFocus()
-    expect(replacement).toHaveValue('swiftar')
+    expect(textbox).toHaveFocus()
+    expect(container.querySelector('.suggestion-insert')).toHaveTextContent('swiftar')
     expect(screen.queryByRole('dialog', { name: /suggestion details/i })).toBeNull()
     expect(suggestionStore.getState().suggestions).toHaveLength(1)
   })
@@ -1813,6 +1829,24 @@ describe('EditorPanel suggestion review actions', () => {
     })
   })
 
+  it('keeps insertion and deletion reviews independent through a bulk edit and undo', async () => {
+    const user = userEvent.setup()
+    const emitted = vi.fn()
+    const { container } = renderEditorPanel('The quick brown fox jumps.', emitted)
+    suggestionStore.addSuggestions([
+      { textBefore: 'The ', textToReplace: '', textAfter: 'quick brown', textReplacement: 'very ', reason: 'Emphasis' },
+      { textBefore: 'quick ', textToReplace: 'brown ', textAfter: 'fox', textReplacement: '', reason: 'Shorten' },
+    ])
+    await waitFor(() => expect(container.querySelector('.suggestion-insert')).toHaveTextContent('very'))
+    expect(container.querySelector('.suggestion-delete')).toHaveTextContent('brown')
+    expect(emitted).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: /accept all suggestions/i }))
+    expect(emitted).toHaveBeenLastCalledWith('tab-1', 'The very quick fox jumps.')
+    await user.click(screen.getByRole('button', { name: /^undo/i }))
+    expect(emitted).toHaveBeenLastCalledWith('tab-1', 'The quick brown fox jumps.')
+    expect(suggestionStore.getState().suggestions).toHaveLength(0)
+  })
+
   it('accepts all open suggestions from the toolbar actions', async () => {
     const user = userEvent.setup()
     const { container } = renderEditorPanel('The quick brown fox jumps.')
@@ -1850,6 +1884,10 @@ describe('EditorPanel suggestion review actions', () => {
     })
     expect(container.querySelector('.suggestion-delete')).toBeNull()
     expect(suggestionStore.getState().suggestions).toHaveLength(0)
+    await user.click(screen.getByRole('button', { name: /^undo/i }))
+    expect(screen.getByRole('textbox', { name: /editor for draft\.md/i })).toHaveTextContent(
+      'The quick brown fox jumps.',
+    )
   })
 
   it('parses Markdown list and inline formatting when accepting a suggestion', async () => {
@@ -2117,7 +2155,7 @@ describe('EditorPanel suggestion review actions', () => {
     await user.keyboard('er')
 
     await waitFor(() => {
-      expect(editorTextbox).toHaveTextContent('The quicker brown fox jumps.')
+      expect(container.querySelector('.suggestion-delete')).toHaveTextContent('quicker')
     })
 
     expect(suggestionStore.getState().suggestions).toHaveLength(1)
@@ -2405,15 +2443,12 @@ describe('EditorPanel suggestion review actions', () => {
     ])
 
     await waitForSuggestionCount(container, 1)
-    const insertNode = container.querySelector('.suggestion-insert')
-    expect(insertNode).not.toBeNull()
-
-    await user.click(insertNode as HTMLElement)
-    await user.clear(insertNode as HTMLElement)
+    const textbox = screen.getByRole('textbox', { name: /editor for draft\.md/i })
+    expect(textbox).toHaveTextContent('The quickswift brown fox jumps.')
+    selectEditorText(textbox, 'swift')
     await user.keyboard('much swifter')
-
-    expect(document.activeElement).toBe(container.querySelector('.suggestion-insert'))
-    expect((container.querySelector('.suggestion-insert') as HTMLTextAreaElement).value).toBe('much swifter')
+    expect(container.querySelector('.suggestion-insert')).toHaveTextContent('much swifter')
+    expect(onContentChange).not.toHaveBeenCalled()
     expect(container.querySelectorAll('.suggestion-delete')).toHaveLength(1)
 
     await user.click(container.querySelector('.suggestion-delete') as HTMLElement)
@@ -2429,6 +2464,12 @@ describe('EditorPanel suggestion review actions', () => {
       expect(suggestionStore.getState().suggestions).toHaveLength(0)
     })
     expect(onContentChange).toHaveBeenCalledWith('tab-1', 'The much swifter brown fox jumps.')
+    await user.click(screen.getByRole('button', { name: /^undo/i }))
+    expect(textbox).toHaveTextContent('The quick brown fox jumps.')
+    expect(onContentChange).toHaveBeenLastCalledWith('tab-1', 'The quick brown fox jumps.')
+    await user.click(screen.getByRole('button', { name: /^redo/i }))
+    expect(textbox).toHaveTextContent('The much swifter brown fox jumps.')
+    expect(suggestionStore.getState().suggestions).toHaveLength(0)
   })
 
   it('preserves multiline edited suggestion text when accepting', async () => {
@@ -2448,16 +2489,10 @@ describe('EditorPanel suggestion review actions', () => {
     ])
 
     await waitForSuggestionCount(container, 1)
-    const insertNode = container.querySelector('.suggestion-insert')
-    expect(insertNode).toBeInstanceOf(HTMLTextAreaElement)
-
-    await user.click(insertNode as HTMLElement)
-    await user.clear(insertNode as HTMLElement)
+    const textbox = screen.getByRole('textbox', { name: /editor for draft\.md/i })
+    selectEditorText(textbox, 'swift')
     await user.keyboard('much swifter{Shift>}{Enter}{/Shift}across lines')
-
-    expect((container.querySelector('.suggestion-insert') as HTMLTextAreaElement).value).toBe(
-      'much swifter\nacross lines',
-    )
+    expect(onContentChange).not.toHaveBeenCalled()
 
     await user.click(screen.getByRole('button', { name: /accept all suggestions/i }))
 
@@ -2500,10 +2535,9 @@ describe('EditorPanel suggestion review actions', () => {
     await user.keyboard('er')
 
     await waitFor(() => {
-      expect(editorTextbox).toHaveTextContent(
-        'The quicker brown fox jumps.',
-      )
+      expect(container.querySelector('.suggestion-delete')).toHaveTextContent('quicker')
     })
+    expect(onContentChange).toHaveBeenLastCalledWith('tab-1', 'The quicker brown fox jumps.')
     expect(container.querySelectorAll('.suggestion-delete')).toHaveLength(1)
 
     fireEvent.click(container.querySelector('.suggestion-delete') as HTMLElement)
@@ -2550,7 +2584,7 @@ describe('EditorPanel suggestion review actions', () => {
     await user.keyboard('er')
 
     await waitFor(() => {
-      expect(editorTextbox).toHaveTextContent('The quicker brown fox jumps.')
+      expect(container.querySelector('.suggestion-delete')).toHaveTextContent('quicker')
     })
 
     await user.click(screen.getByRole('button', { name: /accept all suggestions/i }))
@@ -2596,7 +2630,7 @@ describe('EditorPanel suggestion review actions', () => {
     await user.keyboard('er')
 
     await waitFor(() => {
-      expect(editorTextbox).toHaveTextContent('The quicker brown fox jumps.')
+      expect(container.querySelector('.suggestion-delete')).toHaveTextContent('quicker')
     })
     expect(suggestionStore.getState().suggestions).toHaveLength(1)
     expect(container.querySelectorAll('.suggestion-delete')).toHaveLength(1)
