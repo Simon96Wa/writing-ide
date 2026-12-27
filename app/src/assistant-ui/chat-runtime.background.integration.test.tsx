@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import {
   ComposerPrimitive,
   ThreadListItemPrimitive,
@@ -19,6 +19,9 @@ import { createIndexedDbThreadAdapter } from './indexeddb-thread-adapter'
 import { InMemoryThreadRepository } from './test-utils/in-memory-thread-repository'
 import { ChatPanel } from '../components/ChatPanel'
 import type { WritingiAttachmentSnapshot } from '../utils/chat-attachments'
+import { handleChatRequest } from '../../server/chat-server'
+import * as provider from '../../server/provider'
+import { createFakeLanguageModel } from '../../server/fake-language-model'
 
 const encoder = new TextEncoder()
 
@@ -103,7 +106,157 @@ const createThreadAdapter = (): RemoteThreadListAdapter => {
 describe('useIdeChatRuntime background threads', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+    delete process.env.AI_WRITING_IDE_FAKE_GEMINI
   })
+
+  it('places late PDF citations in their Markdown list items and restores their snapshot evidence offline', async () => {
+    Object.defineProperty(HTMLElement.prototype, 'scrollTo', { configurable: true, value: vi.fn() })
+    process.env.AI_WRITING_IDE_FAKE_GEMINI = '1'
+    const snapshot: WritingiAttachmentSnapshot = {
+      version: 1, id: 'pdf-attachment', label: 'paper.pdf', text: 'Original PDF\n evidence.\n\nOther evidence.',
+      source: { kind: 'active-document', documentId: 'paper.pdf', documentKind: 'pdf' },
+      pages: [{ pageNumber: 1, start: 0, end: 23 }, { pageNumber: 2, start: 25, end: 40 }],
+    }
+    const secondSnapshot: WritingiAttachmentSnapshot = {
+      version: 1, id: 'second-pdf', label: 'second.pdf', text: 'Second document evidence.',
+      source: { kind: 'explorer-document', documentId: 'second.pdf', documentKind: 'pdf' },
+    }
+    const passages = [
+      { text: '## Findings\n\n1. **First:** The document describes a change.\n\n',
+        citations: [{ sourceId: snapshot.id, excerpt: 'Original PDF evidence.' }] },
+      { text: '2. **Second:** The document describes a change.',
+        citations: [{ sourceId: snapshot.id, excerpt: 'Other evidence.' }] },
+    ]
+    vi.spyOn(provider, 'createAssistantModel').mockReturnValue(createFakeLanguageModel(JSON.stringify({ passages })))
+    let releaseCitations!: () => void
+    const citationsReady = new Promise<void>((resolve) => { releaseCitations = resolve })
+    const onOpenSource = vi.fn()
+    const fetchChat = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      const response = await handleChatRequest(new Request('http://localhost/api/chat', init))
+      return new Response(response.body!.pipeThrough(new TransformStream({
+        async transform(chunk, controller) {
+          if (new TextDecoder().decode(chunk).includes('"type":"data-pdf-citations"')) await citationsReady
+          controller.enqueue(chunk)
+        },
+      })), { headers: response.headers })
+    })
+    vi.stubGlobal('fetch', fetchChat)
+    const repository = new InMemoryThreadRepository()
+    await repository.initializeThread('citation-thread')
+    const writes = vi.spyOn(repository, 'upsertEntry')
+    const adapter = createIndexedDbThreadAdapter({ repository })
+    const RuntimeProbe = ({ threadId, includeAttachment = true, includeSecond = false }: { threadId?: string, includeAttachment?: boolean, includeSecond?: boolean }) => {
+      const [currentThreadId, setCurrentThreadId] = useState(threadId)
+      const [assistantState, setAssistantState] = useState<AssistantRuntimeState>({ isThreadListLoading: true, isThreadLoading: true, isThreadRunning: false })
+      const runtime = useIdeChatRuntime({ api: '/api/chat', threadAdapter: adapter, threadId: currentThreadId, onThreadIdChange: setCurrentThreadId })
+      return <AssistantRuntimeBoundary runtime={runtime.runtimeHost} onStateChange={setAssistantState}>
+        <output data-testid="citation-list-loading">{String(assistantState.isThreadListLoading)}</output>
+        <output data-testid="citation-thread-loading">{String(assistantState.isThreadLoading)}</output>
+        <ActiveThreadState />
+        <ChatPanel mode={currentThreadId ? 'thread' : 'overview'} warning={null} staleSuggestionMessageIds={[]} composerFocusToken={0}
+          isOverviewLoading={assistantState.isThreadListLoading} isThreadLoading={Boolean(currentThreadId && assistantState.isThreadLoading)}
+          modelOptions={[]} selectedModelId="" onSelectModel={() => undefined}
+          onOpenOverview={() => undefined} onFocusComposer={() => undefined}
+          onOpenSource={onOpenSource} pendingAttachments={includeAttachment ? [{ status: 'ready', snapshot }] : includeSecond ? [{ status: 'ready', snapshot: secondSnapshot }] : []} />
+      </AssistantRuntimeBoundary>
+    }
+    const user = userEvent.setup()
+    const { unmount } = render(<RuntimeProbe threadId="citation-thread" />)
+    await waitFor(() => expect(screen.getByTestId('citation-list-loading')).toHaveTextContent('false'))
+    await waitFor(() => expect(screen.getByTestId('citation-thread-loading')).toHaveTextContent('false'))
+    await screen.findByText('paper.pdf')
+    await user.type(screen.getByRole('textbox', { name: /chat input/i }), 'Explain the PDF')
+    await user.click(screen.getByRole('button', { name: 'Send' }))
+    await screen.findByText('First:')
+    expect(screen.queryByRole('button', { name: 'Source 1' })).not.toBeInTheDocument()
+    await act(async () => releaseCitations())
+    expect((await screen.findByRole('button', { name: 'Source 2' })).closest('li'))
+      .toHaveTextContent('Second: The document describes a change.')
+    const marker = screen.getByRole('button', { name: 'Source 1' })
+    expect(marker.closest('li')).toHaveTextContent('First: The document describes a change.')
+    await act(async () => marker.focus())
+    expect(within(await screen.findByRole('tooltip')).getByText('Original PDF evidence.')).toBeInTheDocument()
+    await user.click(marker)
+    expect(onOpenSource).toHaveBeenCalledWith(snapshot.source, { excerpt: 'Original PDF\n evidence.', pageNumber: 1 })
+    await user.click(screen.getByRole('button', { name: 'Copy answer' }))
+    expect(await navigator.clipboard.readText()).toBe(passages.map((passage) => passage.text).join(''))
+    expect(JSON.stringify(fetchChat.mock.calls)).toContain('pdf-attachment')
+    await waitFor(() => expect(screen.getByTestId('active-thread-running')).toHaveTextContent('false'))
+    await waitFor(() => expect(writes).toHaveBeenCalled())
+    await waitFor(async () => {
+      const threads = await repository.listThreads()
+      expect(threads.length).toBeGreaterThan(0)
+      const entries = (await Promise.all(threads.map((thread) => repository.loadEntries(thread.remoteId)))).flat()
+      expect(JSON.stringify(entries)).toContain('pdf-citations')
+      expect(JSON.stringify(entries)).toContain('Other evidence.')
+    })
+    const threads = await repository.listThreads()
+    const thread = (await Promise.all(threads.map(async (candidate) => ({ candidate, entries: await repository.loadEntries(candidate.remoteId) }))))
+      .find(({ entries }) => JSON.stringify(entries).includes('pdf-citations'))!.candidate
+    unmount()
+    fetchChat.mockClear()
+    const reopened = render(<RuntimeProbe threadId={thread!.remoteId} includeAttachment={false} />)
+    const restored = await screen.findByRole('button', { name: 'Source 1' })
+    await act(async () => restored.focus())
+    expect(within(await screen.findByRole('tooltip')).getByText('Original PDF evidence.')).toBeInTheDocument()
+    expect(fetchChat).not.toHaveBeenCalled()
+    await user.type(screen.getByRole('textbox', { name: /chat input/i }), 'Explain the evidence again')
+    await user.click(screen.getByRole('button', { name: 'Send' }))
+    await waitFor(() => expect(fetchChat).toHaveBeenCalledTimes(1))
+    const sent = JSON.parse(String(fetchChat.mock.calls[0][1]?.body))
+    expect(sent.messages.at(-1).parts.some((part: { type: string }) => part.type === 'data-writingi-attachment')).toBe(false)
+    await waitFor(() => expect(screen.getAllByRole('button', { name: 'Source 1' })).toHaveLength(2))
+    await waitFor(() => expect(screen.getByTestId('active-thread-running')).toHaveTextContent('false'))
+    reopened.rerender(<RuntimeProbe threadId={thread!.remoteId} includeAttachment={false} includeSecond />)
+    await screen.findByText('second.pdf')
+    vi.mocked(provider.createAssistantModel).mockReturnValueOnce(createFakeLanguageModel(JSON.stringify({ passages: [{
+      text: 'Both PDFs provide evidence.', citations: [
+        { sourceId: snapshot.id, excerpt: 'Original PDF evidence.' },
+        { sourceId: secondSnapshot.id, excerpt: secondSnapshot.text },
+      ],
+    }] })))
+    await user.type(screen.getByRole('textbox', { name: /chat input/i }), 'Compare both PDFs')
+    await user.click(screen.getByRole('button', { name: 'Send' }))
+    await waitFor(() => expect(fetchChat).toHaveBeenCalledTimes(2))
+    await screen.findByText('Both PDFs provide evidence.')
+    await waitFor(() => expect(screen.getByTestId('active-thread-running')).toHaveTextContent('false'))
+    const comparison = screen.getAllByTestId('chat-message-assistant').at(-1)!
+    const secondMarker = within(comparison).getByRole('button', { name: 'Source 2' })
+    await act(async () => secondMarker.focus())
+    expect(within(await screen.findByRole('tooltip')).getByText(secondSnapshot.text)).toBeInTheDocument()
+    reopened.rerender(<RuntimeProbe threadId={thread!.remoteId} includeAttachment={false} />)
+    const answers = screen.getAllByTestId('chat-message-assistant')
+    await user.hover(answers.at(-1)!)
+    await user.click(within(answers.at(-1)!).getByRole('button', { name: 'Regenerate response' }))
+    await waitFor(() => expect(fetchChat).toHaveBeenCalledTimes(3))
+    await waitFor(() => expect(screen.getByTestId('active-thread-running')).toHaveTextContent('false'))
+    expect(screen.getByRole('group', { name: 'Message branches' })).toHaveTextContent('2 of 2')
+    await user.click(screen.getByRole('button', { name: 'Previous message branch' }))
+    expect(screen.getAllByRole('button', { name: 'Source 1' })).toHaveLength(3)
+
+    const originalUserMessage = screen.getAllByTestId('chat-message-user')[0]
+    await user.hover(originalUserMessage)
+    await user.click(within(originalUserMessage).getByRole('button', { name: 'Edit message' }))
+    const edit = await screen.findByRole('textbox', { name: 'Edit chat message' })
+    await user.clear(edit)
+    await user.type(edit, 'A revised question about the PDF')
+    vi.mocked(provider.createAssistantModel).mockReturnValueOnce(createFakeLanguageModel(JSON.stringify({ passages: [{
+      text: 'Evidence from both branches.', citations: [
+        { sourceId: snapshot.id, excerpt: 'Original PDF evidence.' },
+        { sourceId: secondSnapshot.id, excerpt: secondSnapshot.text },
+      ],
+    }] })))
+    await user.click(screen.getByRole('button', { name: 'Save and resend' }))
+    await waitFor(() => expect(fetchChat).toHaveBeenCalledTimes(4))
+    const edited = JSON.parse(String(fetchChat.mock.calls[3][1]?.body))
+    expect(edited.messages).toHaveLength(1)
+    expect(JSON.stringify(edited.messages)).toContain(snapshot.id)
+    expect(JSON.stringify(edited.messages)).not.toContain(secondSnapshot.id)
+    await waitFor(() => expect(screen.getAllByRole('button', { name: 'Source 1' })).toHaveLength(1))
+    expect(await screen.findByText('Unverified source', { exact: false })).toBeInTheDocument()
+  }, 30000)
 
   it('opens a new Thread from overview and waits for a cancelled response before sending another selection', async () => {
     Object.defineProperty(HTMLElement.prototype, 'scrollTo', { configurable: true, value: vi.fn() })

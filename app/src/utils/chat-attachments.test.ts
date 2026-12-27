@@ -334,6 +334,20 @@ describe('Writingi chat attachments', () => {
     })
   })
 
+  it('keeps extracted PDF page ranges on both complete-document attachment paths', async () => {
+    const pages = [{ pageNumber: 2, start: 0, end: 8 }]
+    const options = {
+      attachmentId: 'pdf-1',
+      readPdfFile: vi.fn(async () => new File(['pdf'], 'paper.pdf')),
+      extractPdfText: vi.fn(async () => ({ text: 'Evidence', pages })),
+      readFile: vi.fn(),
+    }
+    const active = await captureActiveDocumentAttachment({ id: 'paper.pdf', name: 'paper.pdf', kind: 'pdf', content: '' }, options)
+    const explorer = await captureExplorerDocumentAttachment({ id: 'paper.pdf', name: 'paper.pdf', kind: 'file' }, options)
+    expect(active).toMatchObject({ status: 'ready', snapshot: { text: 'Evidence', pages } })
+    expect(explorer).toMatchObject({ status: 'ready', snapshot: { text: 'Evidence', pages } })
+  })
+
   it('reads immutable snapshots from UI-message data parts', () => {
     const text = 'Frozen text'
     const snapshot = {

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { verifyPdfCitations } from '../../../server/chat-server'
 import {
   createLocalFormXObjectHighlightedPdfFixture,
   createLocalHighlightedPdfFixture,
@@ -48,6 +49,58 @@ describe('local multi-page PDF fixture', () => {
     const firstPage = await documentProxy.getPage(1)
     const text = await firstPage.getTextContent()
     expect(text.items.some((item) => 'str' in item && item.str === 'First local PDF fixture page.')).toBe(true)
+  })
+
+  it('associates a split-line local PDF excerpt with its page and finds it with PDF.js', async () => {
+    vi.stubGlobal('DOMMatrix', class DOMMatrix {})
+    if (!('getOrInsertComputed' in Map.prototype)) {
+      addedMapGetOrInsertComputed = true
+      Object.defineProperty(Map.prototype, 'getOrInsertComputed', {
+        configurable: true,
+        value(key: unknown, compute: (key: unknown) => unknown) {
+          if (this.has(key)) return this.get(key)
+          const value = compute(key)
+          this.set(key, value)
+          return value
+        },
+      })
+    }
+    if (!('toHex' in Uint8Array.prototype)) {
+      addedToHex = true
+      Object.defineProperty(Uint8Array.prototype, 'toHex', {
+        configurable: true,
+        value() { return Array.from(this as Uint8Array, (byte) => byte.toString(16).padStart(2, '0')).join('') },
+      })
+    }
+    const bytes = createLocalMultiPagePdfFixture(true)
+    const workerModule = 'pdfjs-dist/build/pdf.worker.mjs'
+    vi.stubGlobal('pdfjsWorker', await import(/* @vite-ignore */ workerModule))
+    const { extractPdfText } = await import('../../utils/pdf-text')
+    const snapshot = await extractPdfText(new File([bytes], 'split-lines.pdf', { type: 'application/pdf' }))
+    const [citation] = verifyPdfCitations({ passages: [{ text: 'A finding.', citations: [
+      { sourceId: 'split-lines', excerpt: 'First local PDF fixture page.' },
+    ] }] }, [{ ...snapshot, version: 1, id: 'split-lines', label: 'split-lines.pdf',
+      source: { kind: 'active-document', documentKind: 'pdf', documentId: 'split-lines.pdf' } }])
+    expect(citation).toMatchObject({ verified: true, excerpt: 'First local\nPDF fixture page.', pageNumber: 1 })
+    if (!citation || !('excerpt' in citation)) throw new Error('Expected a verified PDF excerpt')
+    const excerpt = citation.excerpt
+
+    const { getDocument } = await import('pdfjs-dist')
+    const { EventBus, PDFFindController, PDFLinkService, FindState } = await import('pdfjs-dist/web/pdf_viewer.mjs')
+    const task = getDocument({ data: createLocalMultiPagePdfFixture(true) })
+    destroyDocument = () => task.destroy()
+    const pdf = await task.promise
+    const bus = new EventBus()
+    const linkService = new PDFLinkService({ eventBus: bus })
+    linkService.setDocument(pdf)
+    linkService.setViewer({ currentPageNumber: 1, isPageVisible: () => true } as never)
+    const controller = new PDFFindController({ eventBus: bus, linkService })
+    controller.setDocument(pdf)
+    const result = new Promise<number>((resolve) => bus.on('updatefindcontrolstate', (event: { rawQuery: unknown, state: number }) => {
+      if (event.rawQuery === excerpt && event.state !== FindState.PENDING) resolve(event.state)
+    }))
+    bus.dispatch('find', { source: null, type: '', query: excerpt, phraseSearch: true, caseSensitive: false, entireWord: false, highlightAll: true, findPrevious: false })
+    expect(await result).toBe(FindState.FOUND)
   })
 
   it('round-trips consecutive native Ink and FreeText saves without replacing the live document', async () => {

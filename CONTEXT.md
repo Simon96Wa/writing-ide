@@ -62,6 +62,10 @@ _Avoid:_ AI selection menu, PDF toolbar
 An immutable chat attachment containing the exact text explicitly selected from a PDF Document. It is context-only rather than a PDF Annotation or rewrite target, and remains part of the chat message after the browser selection disappears.
 _Avoid:_ PDF Highlight, editable PDF selection, transient PDF context
 
+**PDF Source Citation**
+A reference in a Chat answer to an excerpt in the immutable snapshot of an attached complete PDF Document. It lets the writer inspect the supporting excerpt and navigate to its source; it does not assert that the answer interprets the excerpt correctly.
+_Avoid:_ PDF Annotation, confidence score
+
 **PDF Highlight Palette**
 The standard PDF.js Highlight colors: yellow, green, blue, pink, and red. Writers choose one when creating or editing a Highlight.
 _Avoid:_ custom Writing IDE color palette

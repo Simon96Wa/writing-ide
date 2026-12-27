@@ -1,9 +1,10 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FocusEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
-import { Extension, type JSONContent } from '@tiptap/core'
+import { Extension, type EditorEvents, type JSONContent } from '@tiptap/core'
 import { EditorContent, useEditor, useEditorState, type Editor } from '@tiptap/react'
 import { BubbleMenu } from '@tiptap/react/menus'
 import { AllSelection, Plugin, TextSelection, type EditorState } from '@tiptap/pm/state'
 import { Fragment, type Node as ProseMirrorNode } from '@tiptap/pm/model'
+import { closeHistory } from '@tiptap/pm/history'
 import { canJoin } from '@tiptap/pm/transform'
 import { CharacterCount, Placeholder } from '@tiptap/extensions'
 import { ListItem, TaskItem, TaskList } from '@tiptap/extension-list'
@@ -19,8 +20,8 @@ import { isExplorerFavoriteEligible } from '../utils/explorer-semantic-model'
 import { PromptBuilder } from './PromptBuilder'
 import type { PrioritizedPdfHighlight } from '../types/chat'
 import { PdfViewerTab } from './PdfViewerTab'
+import { EditorNotice } from './EditorNotice'
 import { FloatingPopover } from './FloatingPopover'
-import { AiFeaturesToggle } from './AiFeaturesToggle'
 import type { AssistantModelOption } from '../assistant/model-catalog'
 import { GeminiModelPicker } from './GeminiModelPicker'
 import { getAppDeeplinkHash } from '../deeplinks'
@@ -30,7 +31,7 @@ import {
   buildWarningMessage,
   getSuggestionRanges,
   refreshSuggestionDecorations,
-  resolveSuggestions,
+  documentWithoutProposals,
   suggestionDecorationsExtension,
 } from '../suggestions/apply'
 import { suggestionStore } from '../suggestions/store'
@@ -59,6 +60,7 @@ import {
 
 type TabEditorProps = {
   tab: OpenTab
+  notices?: ReactNode
   isActive: boolean
   isReadOnly: boolean
   isAiFeaturesEnabled: boolean
@@ -79,7 +81,6 @@ type TabEditorProps = {
   panelSize: number
   saveStatus?: EditorToolbarProps['saveStatus']
   onRetrySave: EditorToolbarProps['onRetrySave']
-  onToggleAiFeatures: () => void
 }
 
 type SuggestionCardInteraction =
@@ -703,28 +704,24 @@ type EditorToolbarProps = {
   editor: Editor
   activeTab: OpenTab
   isReadOnly: boolean
-  isAiFeaturesEnabled: boolean
   panelSize: number
   suggestionActionCount: number
   onAcceptAll: () => void
   onRejectAll: () => void
   saveStatus?: 'saving' | 'saved' | 'error' | 'paused'
   onRetrySave: (tabId: string) => void | Promise<unknown>
-  onToggleAiFeatures: () => void
 }
 
 const EditorToolbar = ({
   editor,
   activeTab,
   isReadOnly,
-  isAiFeaturesEnabled,
   panelSize,
   suggestionActionCount,
   onAcceptAll,
   onRejectAll,
   saveStatus,
   onRetrySave,
-  onToggleAiFeatures,
 }: EditorToolbarProps) => {
   const toolbarShellRef = useRef<HTMLDivElement | null>(null)
   const toolbarScrollRef = useRef<HTMLDivElement | null>(null)
@@ -1172,10 +1169,6 @@ const EditorToolbar = ({
               <TableIcon />
             </button>
           </div>
-          <div className="editor-toolbar-separator" aria-hidden="true" />
-          <div className="editor-toolbar-group" aria-label="AI features">
-            <AiFeaturesToggle isEnabled={isAiFeaturesEnabled} onToggle={onToggleAiFeatures} />
-          </div>
           {!isReadOnly ? (
             <>
               <div className="editor-toolbar-separator" aria-hidden="true" />
@@ -1287,32 +1280,38 @@ const EditorToolbar = ({
   )
 }
 
+const documentMarkdown = (editor: Editor) => {
+  if (!Object.keys(getSuggestionRanges(editor.state)).length) return editor.getMarkdown()
+  const { doc } = documentWithoutProposals(editor.state)
+  return editor.markdown?.serialize(doc.toJSON()) ?? ''
+}
+
 const applySuggestionChanges = (
   editor: Editor,
   suggestions: Suggestion[],
 ): { appliedIds: string[]; droppedIds: string[]; warning: string | null } => {
-  const editorRoot = editor.view.dom
   const liveRanges = getSuggestionRanges(editor.state)
-  const resolvedFromRanges = suggestions.flatMap((suggestion) => {
+  const resolved = suggestions.flatMap((suggestion) => {
     const range = liveRanges[suggestion.id]
     if (!range) return []
-    return [{ suggestion, from: range.from, to: range.to }]
+    return [{ suggestion, from: range.from, to: range.split }]
   })
-  const unresolvedSuggestions = suggestions.filter((suggestion) => !liveRanges[suggestion.id])
-  const fallback = unresolvedSuggestions.length
-    ? resolveSuggestions(editor.state.doc, unresolvedSuggestions, {
-        occupiedRanges: resolvedFromRanges.map(({ from, to }) => ({ from, to })),
-      })
-    : { resolved: [], drops: { ids: [], missing: 0, ambiguous: 0 } }
-  const resolved = [...resolvedFromRanges, ...fallback.resolved]
-  const drops = fallback.drops
-  const transaction = editor.state.tr
+  const appliedIds = resolved.map(({ suggestion }) => suggestion.id)
+  const missing = suggestions.filter((item) => !liveRanges[item.id]).map((item) => item.id)
+  const preview = documentWithoutProposals(editor.state, appliedIds)
+  // Remove the previews outside history first, so undo restores only originals.
+  // Validate the full batch before dispatching either transaction.
+  const projected = editor.state.apply(preview)
+  if (!projected.doc.eq(preview.doc)) {
+    return { appliedIds: [], droppedIds: [], warning: 'The suggestion overlaps a locked range.' }
+  }
+  const transaction = closeHistory(projected.tr)
 
   const replaceWithSuggestionContent = (replacement: string, from: number, to: number) => {
     const parsed = editor.markdown?.parse(replacement)
-    if (!parsed) {
+    if (!parsed || !replacement) {
       transaction.insertText(replacement, from, to)
-      return
+      return true
     }
 
     const parsedDocument = editor.schema.nodeFromJSON(parsed)
@@ -1321,7 +1320,7 @@ const applySuggestionChanges = (
 
     if (isInlineParagraph) {
       transaction.replaceWith(from, to, parsedDocument.firstChild!.content)
-      return
+      return true
     }
 
     const $from = transaction.doc.resolve(from)
@@ -1332,32 +1331,24 @@ const applySuggestionChanges = (
       $to.parent.isTextblock &&
       $to.parentOffset === $to.parent.content.size
 
-    if (replacesWholeTextblocks) {
-      transaction.replaceWith(from - 1, to + 1, parsedDocument.content)
-      return
+    if (!replacesWholeTextblocks) return false
+    transaction.replaceWith(from - 1, to + 1, parsedDocument.content)
+    return true
+  }
+
+  for (const { suggestion, from, to } of resolved.sort((left, right) => right.from - left.from)) {
+    if (!replaceWithSuggestionContent(suggestion.textReplacement, preview.mapping.map(from), preview.mapping.map(to))) {
+      return { appliedIds: [], droppedIds: [], warning: 'This Markdown suggestion requires whole paragraphs.' }
     }
-
-    transaction.insertText(replacement, from, to)
   }
 
-  resolved
-    .slice()
-    .sort((left, right) => right.from - left.from)
-    .forEach(({ suggestion, from, to }) => {
-      const liveReplacement = editorRoot.querySelector<HTMLTextAreaElement>(
-        `.suggestion-insert[data-suggestion-id="${CSS.escape(suggestion.id)}"]`,
-      )
-      replaceWithSuggestionContent(liveReplacement?.value ?? suggestion.textReplacement, from, to)
-    })
-
-  if (transaction.docChanged) {
-    editor.view.dispatch(transaction)
-  }
+  if (preview.docChanged) editor.view.dispatch(preview)
+  if (transaction.docChanged) editor.view.dispatch(transaction)
 
   return {
-    appliedIds: resolved.map(({ suggestion }) => suggestion.id),
-    droppedIds: drops.ids,
-    warning: buildWarningMessage(drops),
+    appliedIds,
+    droppedIds: missing,
+    warning: buildWarningMessage({ ids: missing, missing: missing.length, ambiguous: 0 }),
   }
 }
 
@@ -1418,6 +1409,7 @@ const joinAdjacentLists = Extension.create({
 
 const TabEditor = ({
   tab,
+  notices,
   isActive,
   isReadOnly,
   isAiFeaturesEnabled,
@@ -1438,7 +1430,6 @@ const TabEditor = ({
   panelSize,
   saveStatus,
   onRetrySave,
-  onToggleAiFeatures,
 }: TabEditorProps) => {
   const isActiveRef = useRef(isActive)
   const handledSelectionNavigationRef = useRef<string | null>(null)
@@ -1446,7 +1437,7 @@ const TabEditor = ({
   const correctShortcutRef = useRef<(() => void) | null>(null)
   const surfaceRef = useRef<HTMLDivElement | null>(null)
   const suggestionCardRef = useRef<HTMLDivElement | null>(null)
-  const isEditingActiveSuggestionRef = useRef(false)
+  const suggestionDismissTimer = useRef<number | undefined>(undefined)
   const lastEmittedContentRef = useRef(tab.content)
   const activeSuggestionIdRef = useRef<string | null>(null)
   const lockedRangesRef = useRef<LockedRange[]>([])
@@ -1654,14 +1645,21 @@ const TabEditor = ({
       const countWords = editor.storage.characterCount?.words
       if (!countWords) return
 
-      const nextWordCount = countWords()
+      const nextWordCount = countWords({ node: documentWithoutProposals(editor.state).doc })
       setWordCount((current) => current === nextWordCount ? current : nextWordCount)
     }
 
+    let timer: number | undefined
+    const handleTransaction = ({ transaction }: EditorEvents['transaction']) => {
+      if (transaction.before === editor.state.doc) return
+      window.clearTimeout(timer)
+      timer = window.setTimeout(syncWordCount, 150)
+    }
     syncWordCount()
-    editor.on('transaction', syncWordCount)
+    editor.on('transaction', handleTransaction)
     return () => {
-      editor.off('transaction', syncWordCount)
+      window.clearTimeout(timer)
+      editor.off('transaction', handleTransaction)
     }
   }, [editor])
 
@@ -1765,12 +1763,8 @@ const TabEditor = ({
 
   useEffect(() => {
     if (!editor) return
-    const current = editor.getMarkdown?.() ?? ''
-    if (tab.content === lastEmittedContentRef.current) {
-      refreshSuggestionDecorations(editor.state, editor.view.dispatch)
-      return
-    }
-    if (current !== tab.content) {
+    if (tab.content === lastEmittedContentRef.current) return
+    if (documentMarkdown(editor) !== tab.content) {
       editor
         .chain()
         .setMeta('addToHistory', false)
@@ -1778,7 +1772,7 @@ const TabEditor = ({
         .setContent(tab.content, { emitUpdate: false, contentType: 'markdown' })
         .run()
       lastEmittedContentRef.current = tab.content
-      refreshSuggestionDecorations(editor.state, editor.view.dispatch, { reanchor: true })
+      refreshSuggestionDecorations(editor.state, editor.view.dispatch)
     }
   }, [editor, tab.content])
 
@@ -1787,9 +1781,9 @@ const TabEditor = ({
       // Tiptap can normalize the loaded Markdown while it creates or reactivates
       // an editor. That is editor setup, not a user edit, so establish the
       // editor's current serialization as the baseline before subscribing.
-      lastEmittedContentRef.current = editor.getMarkdown()
+      lastEmittedContentRef.current = documentMarkdown(editor)
       const handler = () => {
-        const nextContent = editor.getMarkdown()
+        const nextContent = documentMarkdown(editor)
         if (nextContent === lastEmittedContentRef.current) {
           return
         }
@@ -1824,9 +1818,12 @@ const TabEditor = ({
     if (!editor || !isActive || !selectionNavigation || handledSelectionNavigationRef.current === selectionNavigation.requestId) return
     const frame = requestAnimationFrame(() => {
       if (editor.isDestroyed) return
-      const { from, to, fingerprint: expectedFingerprint } = selectionNavigation.passage
-      const { doc } = editor.state
-      if (to > doc.content.size || fingerprint(doc.toString()) !== expectedFingerprint) return
+      const passage = selectionNavigation.passage
+      const clean = documentWithoutProposals(editor.state)
+      if (passage.to > clean.doc.content.size || fingerprint(clean.doc.toString()) !== passage.fingerprint) return
+      const positions = clean.mapping.invert()
+      const from = positions.map(passage.from, 1)
+      const to = positions.map(passage.to, -1)
       const start = editor.view.domAtPos(from, 1)
       const end = editor.view.domAtPos(to, -1)
       const range = document.createRange()
@@ -1889,10 +1886,12 @@ const TabEditor = ({
     refreshSuggestionDecorations(editor.state, editor.view.dispatch)
   }, [editor, activeSuggestionId])
 
+  useEffect(() => () => window.clearTimeout(suggestionDismissTimer.current), [])
+
   useLayoutEffect(() => {
-    if (!activeSuggestion || !reviewFocusRequest) return
+    if (!reviewFocusRequest) return
     suggestionCardRef.current?.focus()
-  }, [activeSuggestion, reviewFocusRequest])
+  }, [reviewFocusRequest])
 
   useLayoutEffect(() => {
     if (!activeSuggestionId || !activeSuggestion) {
@@ -1963,6 +1962,7 @@ const TabEditor = ({
 
   const shouldShowAiBubbleMenu = useCallback(({ state }: { state: EditorState }) => (
     isActive
+    && isAiFeaturesEnabled
     && !isReadOnly
     && Boolean(editor?.isEditable)
     // Node selections (notably a horizontal rule selected for deletion) are
@@ -1970,7 +1970,20 @@ const TabEditor = ({
     && hasAiBubbleMenuTextSelection(state)
     && ![...getLockedRanges(state), ...Object.values(getSuggestionRanges(state))]
       .some((range) => state.selection.from < range.to && state.selection.to > range.from)
-  ), [editor, isActive, isReadOnly, lockedRanges, suggestionState.suggestions])
+  ), [editor, isActive, isAiFeaturesEnabled, isReadOnly, lockedRanges, suggestionState.suggestions])
+
+  useEffect(() => {
+    if (!editor || editor.isDestroyed) return undefined
+    // Keep the plugin mounted and re-evaluate the existing selection when its
+    // availability changes; updating BubbleMenu options alone does not do so.
+    const frame = requestAnimationFrame(() => {
+      if (editor.isDestroyed) return
+      const show = shouldShowAiBubbleMenu({ state: editor.state })
+      editor.view.dispatch(editor.state.tr.setMeta('editorAiBubbleMenu', show ? 'show' : 'hide'))
+      if (show) editor.view.dispatch(editor.state.tr.setMeta('editorAiBubbleMenu', 'updatePosition'))
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [editor, shouldShowAiBubbleMenu])
 
   useLayoutEffect(() => {
     correctShortcutRef.current = editor
@@ -2012,6 +2025,7 @@ const TabEditor = ({
   }
 
   const activateSuggestion = (suggestionId: string, options?: { scrollIntoView?: boolean }) => {
+    window.clearTimeout(suggestionDismissTimer.current)
     const range = getSuggestionRanges(editor.state)[suggestionId]
     if (!range) return
 
@@ -2023,6 +2037,7 @@ const TabEditor = ({
   }
 
   const closeSuggestionCard = () => {
+    window.clearTimeout(suggestionDismissTimer.current)
     setActiveSuggestionId(null)
     setSuggestionCardPosition(null)
   }
@@ -2073,11 +2088,20 @@ const TabEditor = ({
     continueReviewWith(nextSuggestionId)
   }
 
-  const activateSuggestionForNode = (suggestionNode: HTMLElement | null) => {
-    if (!suggestionNode) return
-    const suggestionId = suggestionNode.dataset.suggestionId
-    if (!suggestionId) return
-    activateSuggestion(suggestionId)
+  const handleSuggestionHover = (event: MouseEvent<HTMLDivElement>) => {
+    if (suggestionCardRef.current?.contains(document.activeElement)) return
+    const interaction = getSuggestionCardInteraction(event.target, surfaceRef.current, suggestionCardRef.current)
+    if (interaction.type !== 'dismiss') {
+      window.clearTimeout(suggestionDismissTimer.current)
+      if (interaction.type === 'show') setActiveSuggestionId(interaction.suggestionNode.dataset.suggestionId ?? null)
+    }
+  }
+
+  const dismissSuggestionPreview = () => {
+    if (!activeSuggestionId || suggestionCardRef.current?.contains(document.activeElement)) return
+    window.clearTimeout(suggestionDismissTimer.current)
+    // Let the pointer cross the gap between the text and its detail card.
+    suggestionDismissTimer.current = window.setTimeout(closeSuggestionCard, 200)
   }
 
   const handleFocusCapture = (event: FocusEvent<HTMLDivElement>) => {
@@ -2105,15 +2129,9 @@ const TabEditor = ({
       }
     }
 
-    if (isEditingActiveSuggestionRef.current) {
-      isEditingActiveSuggestionRef.current = false
-      closeSuggestionCard()
-      return
-    }
-
     const interaction = getSuggestionCardInteraction(event.target, surfaceRef.current, suggestionCardRef.current)
     if (interaction.type === 'show') {
-      activateSuggestionForNode(interaction.suggestionNode)
+      setActiveSuggestionId(interaction.suggestionNode.dataset.suggestionId ?? null)
       return
     }
     if (interaction.type === 'dismiss') {
@@ -2127,7 +2145,7 @@ const TabEditor = ({
     }
 
     const target = event.target instanceof HTMLElement ? event.target : null
-    if (target?.closest('.ProseMirror, .suggestion-hover-card, .suggestion-insert')) {
+    if (target?.closest('.ProseMirror, .suggestion-hover-card')) {
       return
     }
 
@@ -2228,30 +2246,25 @@ const TabEditor = ({
   }
 
   const handleAddSelectionToChat = () => {
-    const { from, to } = editor.state.selection
-    const text = from !== to ? editor.state.doc.textBetween(from, to, '\n') : ''
+    const clean = documentWithoutProposals(editor.state)
+    const { from, to } = clean.selection
+    const text = from !== to ? clean.doc.textBetween(from, to, '\n') : ''
     if (!text.trim()) return
 
     onAddSelectionToChat?.({
       documentId: tab.id,
       documentName: tab.name,
       text,
-      passage: { from, to, fingerprint: fingerprint(editor.state.doc.toString()) },
+      passage: { from, to, fingerprint: fingerprint(clean.doc.toString()) },
     })
   }
 
   const handleSendBubbleActionToChat = (actionId: string) => {
-    const { from, to } = editor.state.selection
-    const text = from !== to ? editor.state.doc.textBetween(from, to, '\n') : ''
+    const clean = documentWithoutProposals(editor.state)
+    const { from, to } = clean.selection
+    const text = from !== to ? clean.doc.textBetween(from, to, '\n') : ''
     if (!text.trim() || !isAssistantAvailable) return
     onSendBubbleActionToChat?.(actionId, { documentId: tab.id, documentName: tab.name, text })
-  }
-
-  const handleMouseDownCapture = (event: MouseEvent<HTMLDivElement>) => {
-    const target = event.target instanceof HTMLElement ? event.target : null
-    isEditingActiveSuggestionRef.current = Boolean(
-      target?.closest('.suggestion-insert') && document.activeElement === suggestionCardRef.current,
-    )
   }
 
   const cancelBubbleRewriteRequest = (id: string) => {
@@ -2321,13 +2334,13 @@ const TabEditor = ({
         onRejectAll={handleRejectAll}
         saveStatus={saveStatus}
         onRetrySave={onRetrySave}
-        isAiFeaturesEnabled={isAiFeaturesEnabled}
-        onToggleAiFeatures={onToggleAiFeatures}
       />
+      {notices}
     <div
       ref={surfaceRef}
       className={`editor-surface ${isActive ? 'is-active' : 'is-hidden'}`}
-      onMouseDownCapture={handleMouseDownCapture}
+      onMouseOver={handleSuggestionHover}
+      onMouseOut={dismissSuggestionPreview}
       onFocusCapture={handleFocusCapture}
       onClickCapture={handleClickCapture}
     >
@@ -2363,9 +2376,10 @@ const TabEditor = ({
           </div>
         )
       })}
-      {isAiFeaturesEnabled && (onRunAiBubbleCommand || onAddSelectionToChat) ? (
+      {onRunAiBubbleCommand || onAddSelectionToChat ? (
         <BubbleMenu
           editor={editor}
+          pluginKey="editorAiBubbleMenu"
           className={`editor-ai-bubble-menu${selectionHasReservedRange ? ' is-reserved' : ''}`}
           shouldShow={shouldShowAiBubbleMenu}
           options={{ shift: { crossAxis: true, padding: 8 } }}
@@ -2480,7 +2494,7 @@ const TabEditor = ({
             >
               Reject (R)
             </button>
-            <div className="suggestion-hover-navigation" role="group" aria-label="Suggestion navigation">
+            {(suggestionNavigation.hasPrevious || suggestionNavigation.hasNext) && <div className="suggestion-hover-navigation" role="group" aria-label="Suggestion navigation">
               <span data-tooltip="Previous suggestion (Shift + Left / Up)">
                 <button
                   type="button"
@@ -2503,7 +2517,7 @@ const TabEditor = ({
                   <span className="suggestion-hover-navigation-icon suggestion-hover-navigation-icon--next" aria-hidden="true" />
                 </button>
               </span>
-            </div>
+            </div>}
           </div>
         </div>
       ) : null}
@@ -2536,8 +2550,8 @@ type EditorPanelProps = {
   isInitialWorkspaceRestorePending?: boolean
   isReadOnly?: boolean
   readOnlyNotice?: string | null
-  tabWarning: string | null
-  pdfWarning: string | null
+  tabWarnings?: Record<string, string>
+  onDismissTabWarning?: (tabId: string) => void
   panelSize: number
   closeConfirmState?: CloseConfirmState | null
   closeConfirmTab?: OpenTab | null
@@ -2560,13 +2574,12 @@ type EditorPanelProps = {
   onPdfMutation?: (tabId: string, serializePdf: () => Promise<Uint8Array>) => void
   persistedPdfRevisions?: Readonly<Record<string, number>>
   readPersistedPdf?: (tabId: string) => Promise<File>
-  sourceNavigation?: { documentId: string, requestId: string, source: WritingiAttachmentSnapshot['source'] } | null
+  sourceNavigation?: { documentId: string, requestId: string, source: WritingiAttachmentSnapshot['source'], citation?: { excerpt: string, pageNumber?: number } } | null
   /** Kept by the application for this browser session only. */
   highlightContextSelections?: Readonly<Record<string, readonly string[]>>
   onHighlightContextSelectionChange?: (tabId: string, selectedHighlightIds: string[]) => void
   onSavedHighlightsChange?: (tabId: string, highlights: PrioritizedPdfHighlight[]) => void
   isAiFeaturesEnabled?: boolean
-  onToggleAiFeatures?: () => void
   isAssistantAvailable?: boolean
   modelOptions?: readonly AssistantModelOption[]
   selectedModelId?: string
@@ -2653,8 +2666,8 @@ export function EditorPanel({
   isInitialWorkspaceRestorePending = false,
   isReadOnly = false,
   readOnlyNotice = null,
-  tabWarning,
-  pdfWarning,
+  tabWarnings,
+  onDismissTabWarning,
   panelSize,
   closeConfirmState = null,
   closeConfirmTab = null,
@@ -2682,7 +2695,6 @@ export function EditorPanel({
   onHighlightContextSelectionChange,
   onSavedHighlightsChange,
   isAiFeaturesEnabled = false,
-  onToggleAiFeatures = () => undefined,
   isAssistantAvailable = false,
   modelOptions = [],
   selectedModelId = '',
@@ -2706,7 +2718,8 @@ export function EditorPanel({
   const focusAfterCloseRef = useRef<string | null>(null)
   const sourceTarget = useMemo(() => {
     if (!sourceNavigation) return null
-    const { source, requestId } = sourceNavigation
+    const { source, requestId, citation } = sourceNavigation
+    if (citation) return { citation: { ...citation, requestId } }
     if (source.kind === 'pdf-highlight') return { highlight: { ...source, requestId } }
     if (source.kind === 'pdf-selection' && source.passages) return { selection: { passages: source.passages, requestId } }
     if (source.kind === 'editor-selection' && source.passage) return { editorSelection: { passage: source.passage, requestId } }
@@ -2722,6 +2735,8 @@ export function EditorPanel({
   const [leftActiveTabId, setLeftActiveTabId] = useState<string | null>(initialSplit?.leftActiveTabId ?? activeTabId)
   const [rightActiveTabId, setRightActiveTabId] = useState<string | null>(initialSplit?.rightActiveTabId ?? null)
   const [splitWidth, setSplitWidth] = useState(initialSplit?.leftWidth ?? 50)
+  const leftWidth = `calc((100% - var(--panel-handle-width)) * ${splitWidth / 100})`
+  const rightWidth = `calc((100% - var(--panel-handle-width)) * ${(100 - splitWidth) / 100})`
   const [savedSplitWidth, setSavedSplitWidth] = useState(initialSplit?.leftWidth ?? 50)
   const previousPersistenceScope = useRef(persistSplitLayout)
   const hasChat = Boolean(chatView)
@@ -2806,7 +2821,7 @@ export function EditorPanel({
       previousPersistenceScope.current = persistSplitLayout
       const restored = persistSplitLayout ? loadEditorSplit() : null
       setTabOrder(restored?.tabOrder?.map((id) => restoredDocumentIds?.[id] ?? id) ?? [])
-      setRightTabIds(restored?.rightTabIds.map((id) => restoredDocumentIds?.[id] ?? id) ?? [])
+      setRightTabIds(restored?.rightTabIds.map((id) => restoredDocumentIds?.[id] ?? id) ?? (hasChat ? [chatTab.id] : []))
       setLeftActiveTabId(restored?.leftActiveTabId ? restoredDocumentIds?.[restored.leftActiveTabId] ?? restored.leftActiveTabId : activeTabId)
       setRightActiveTabId(restored?.rightActiveTabId ? restoredDocumentIds?.[restored.rightActiveTabId] ?? restored.rightActiveTabId : null)
       setSplitWidth(restored?.leftWidth ?? 50)
@@ -3003,6 +3018,8 @@ export function EditorPanel({
     ]
     : []
 
+
+
   return (
     <section
       ref={panelRef}
@@ -3051,10 +3068,8 @@ export function EditorPanel({
               role="tablist"
               aria-label={split ? (groupIndex === 0 ? 'Left group tabs' : 'Right group tabs') : 'Open tabs'}
               style={split ? {
-                flex: groupIndex === 0
-                  ? `0 0 calc(${splitWidth}% - ${5 * splitWidth / 100}px)`
-                  : `0 0 calc(${100 - splitWidth}% - ${5 * (100 - splitWidth) / 100}px)`,
-                marginLeft: groupIndex === 1 ? 5 : undefined,
+                flex: `0 0 ${groupIndex === 0 ? leftWidth : rightWidth}`,
+                marginLeft: groupIndex === 1 ? 'var(--panel-handle-width)' : undefined,
               } : undefined}
               {...dropTarget(groupIndex === 0 ? 'left' : 'right')}
             >
@@ -3128,21 +3143,6 @@ export function EditorPanel({
         </div>
       </div>
       <div className="panel-body panel-body--editor">
-        {tabWarning ? (
-          <div className="panel-warning" role="status">
-            {tabWarning}
-          </div>
-        ) : null}
-        {pdfWarning ? (
-          <div className="panel-warning" role="status">
-            {pdfWarning}
-          </div>
-        ) : null}
-        {readOnlyNotice ? (
-          <div className="panel-message" role="status">
-            {readOnlyNotice}
-          </div>
-        ) : null}
         <div className={`editor-stack${split ? ' editor-stack--split' : ''}`}>
           {isInitialWorkspaceRestorePending ? (
             <div
@@ -3162,6 +3162,11 @@ export function EditorPanel({
           ) : openTabs.length ? (
             <>
               {views.map((tab) => {
+                const warning = tabWarnings?.[tab.id]
+                const notices = warning || readOnlyNotice ? <>
+                  {warning ? <EditorNotice key={warning} message={warning} onDismiss={() => onDismissTabWarning?.(tab.id)} /> : null}
+                  {readOnlyNotice && readOnlyNotice !== warning ? <EditorNotice key={readOnlyNotice} message={readOnlyNotice} /> : null}
+                </> : null
                 const isRight = rightTabIds.includes(tab.id)
                 const isVisible = split ? tab.id === (isRight ? selectedRight : selectedLeft) : tab.id === selectedTabId
                 return (
@@ -3170,10 +3175,9 @@ export function EditorPanel({
                   className={`editor-view-slot${tab.kind === 'pdf' || tab === chatTab ? ' editor-view-slot--full' : ''}`}
                   hidden={!isVisible}
                   style={split ? {
-                    left: isRight ? `calc(${splitWidth}% + ${5 * (100 - splitWidth) / 100}px)` : 0,
-                    width: isRight
-                      ? `calc(${100 - splitWidth}% - ${5 * (100 - splitWidth) / 100}px)`
-                      : `calc(${splitWidth}% - ${5 * splitWidth / 100}px)`,
+                    left: isRight ? `calc(${leftWidth} + var(--panel-handle-width))` : 0,
+                    right: isRight ? 0 : undefined,
+                    width: isRight ? undefined : leftWidth,
                   } : undefined}
                   onFocusCapture={() => { if (tab.id !== activeTabId) onSelectTab(tab.id) }}
                   onPointerDownCapture={() => { if (tab.id !== activeTabId) onSelectTab(tab.id) }}
@@ -3185,6 +3189,7 @@ export function EditorPanel({
                   : tab.kind === 'pdf'
                   ? <PdfViewerTab
                       tab={tab}
+                      notices={notices}
                       isActive={isVisible}
                       isReadOnly={isReadOnly}
                       onPdfMutation={(serializePdf) => onPdfMutation?.(tab.id, serializePdf)}
@@ -3192,13 +3197,13 @@ export function EditorPanel({
                       readPersistedPdf={readPersistedPdf}
                       highlightNavigation={sourceNavigation?.documentId === tab.id ? sourceTarget?.highlight : null}
                       selectionNavigation={sourceNavigation?.documentId === tab.id ? sourceTarget?.selection : null}
+                      citationNavigation={sourceNavigation?.documentId === tab.id ? sourceTarget?.citation : null}
                       selectedHighlightIds={highlightContextSelections[tab.id]}
                       onHighlightContextSelectionChange={onHighlightContextSelectionChange}
                       onSavedHighlightsChange={onSavedHighlightsChange}
                       onSaveTab={onSaveTab}
                       isSaving={tabSaveStates[tab.id] === 'saving'}
                       isAiFeaturesEnabled={isAiFeaturesEnabled}
-                      onToggleAiFeatures={onToggleAiFeatures}
                       onAddSelectionToChat={onAddPdfSelectionToChat}
                       chatBubbleActions={chatBubbleActions}
                       onSendBubbleActionToChat={onSendPdfBubbleActionToChat}
@@ -3207,6 +3212,7 @@ export function EditorPanel({
                   : (
                       <TabEditor
                         tab={tab}
+                        notices={notices}
                         isActive={isVisible}
                         isReadOnly={isReadOnly}
                         isAiFeaturesEnabled={isAiFeaturesEnabled}
@@ -3227,7 +3233,6 @@ export function EditorPanel({
                         panelSize={panelSize}
                         saveStatus={tabSaveStates[tab.id]}
                         onRetrySave={onSaveTab}
-                        onToggleAiFeatures={onToggleAiFeatures}
                       />
                     )
                 }
@@ -3235,10 +3240,10 @@ export function EditorPanel({
               )})}
             </>
           ) : (
-            <div className="panel-empty">
+            <><div className="panel-empty">
               Open a file from the explorer to start writing. Tabs and
               history will live here.
-            </div>
+            </div></>
           )}
         </div>
         {tabContextMenu ? (

@@ -1,5 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { StrictMode, useState } from 'react'
+import { AiFeaturesToggle } from './AiFeaturesToggle'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { PdfViewerTab } from './PdfViewerTab'
 import { loadPdfJs, loadPdfViewer } from '../utils/pdfjs'
@@ -304,6 +306,14 @@ describe('PdfViewerTab', () => {
     expect(linkServiceInstances[0].externalLinkTarget).toBe(2)
   })
 
+  it('searches a cited excerpt and falls back to its physical page when PDF.js cannot locate it', async () => {
+    render(<PdfViewerTab tab={tab('paper.pdf')} isActive citationNavigation={{ requestId: 'citation-1', excerpt: 'Original excerpt', pageNumber: 2 }} />)
+    await waitFor(() => expect(viewerInstances[0]?.eventBus.dispatch).toHaveBeenCalledWith('find', expect.objectContaining({ query: 'Original excerpt' })))
+    act(() => viewerInstances[0].eventBus.dispatch('updatefindcontrolstate', { state: 1, rawQuery: 'Original excerpt', matchesCount: { current: 0, total: 0 } }))
+    expect(viewerInstances[0].currentPageNumber).toBe(2)
+    expect(await screen.findByText(/could not locate the excerpt/i)).toBeInTheDocument()
+  })
+
   it('returns to the entry position after named and explicit internal PDF links', async () => {
     const onPdfMutation = vi.fn()
     render(<PdfViewerTab tab={tab('linked-citations.pdf')} isActive onPdfMutation={onPdfMutation} />)
@@ -435,8 +445,29 @@ describe('PdfViewerTab', () => {
     expect(saveDocument).not.toHaveBeenCalled()
   })
 
-  it('offers the shared AI control and adds an exact active-reader selection through an accessible action menu', async () => {
-    const onToggleAiFeatures = vi.fn()
+  it('shows an existing PDF selection after enabling AI features in StrictMode', async () => {
+    const pdfTab = tab('selection.pdf')
+    const onAddSelectionToChat = vi.fn()
+    function Panel() {
+      const [enabled, setEnabled] = useState(false)
+      return <>
+        <AiFeaturesToggle isEnabled={enabled} onToggle={() => setEnabled(!enabled)} />
+        <PdfViewerTab tab={pdfTab} isActive isAiFeaturesEnabled={enabled} onAddSelectionToChat={onAddSelectionToChat} />
+      </>
+    }
+    render(<StrictMode><Panel /></StrictMode>)
+    await screen.findByLabelText('PDF reader for selection.pdf')
+    fireEvent.mouseUp(appendSelectionTarget('Already selected PDF text.'))
+    expect(screen.queryByRole('toolbar', { name: 'PDF selection menu' })).not.toBeInTheDocument()
+
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('switch', { name: 'AI Features' }))
+    expect(await screen.findByRole('toolbar', { name: 'PDF selection menu' })).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Add to chat' }))
+    expect(onAddSelectionToChat).toHaveBeenCalledWith(expect.objectContaining({ text: 'Already selected PDF text.' }))
+  })
+
+  it('adds an exact active-reader selection through an accessible action menu', async () => {
     const onAddSelectionToChat = vi.fn()
     const user = userEvent.setup()
     const pdfTab = tab('selection.pdf')
@@ -445,20 +476,17 @@ describe('PdfViewerTab', () => {
         tab={pdfTab}
         isActive
         isAiFeaturesEnabled
-        onToggleAiFeatures={onToggleAiFeatures}
         onAddSelectionToChat={onAddSelectionToChat}
       />,
     )
 
     await screen.findByLabelText('PDF reader for selection.pdf')
-    await user.click(screen.getByRole('switch', { name: 'AI Features' }))
-    expect(onToggleAiFeatures).toHaveBeenCalledOnce()
-    rerender(<PdfViewerTab tab={pdfTab} isActive isAiFeaturesEnabled={false} onToggleAiFeatures={onToggleAiFeatures} onAddSelectionToChat={onAddSelectionToChat} />)
+    rerender(<PdfViewerTab tab={pdfTab} isActive isAiFeaturesEnabled={false} onAddSelectionToChat={onAddSelectionToChat} />)
     const selectedText = 'Exact PDF text.\nSecond line.'
     fireEvent.mouseUp(appendSelectionTarget(selectedText))
     expect(screen.queryByRole('toolbar', { name: 'PDF selection menu' })).not.toBeInTheDocument()
 
-    rerender(<PdfViewerTab tab={pdfTab} isActive isAiFeaturesEnabled onToggleAiFeatures={onToggleAiFeatures} onAddSelectionToChat={onAddSelectionToChat} />)
+    rerender(<PdfViewerTab tab={pdfTab} isActive isAiFeaturesEnabled onAddSelectionToChat={onAddSelectionToChat} />)
     expect(getDocument).toHaveBeenCalledOnce()
 
     const menu = await screen.findByRole('toolbar', { name: 'PDF selection menu' })
@@ -472,7 +500,7 @@ describe('PdfViewerTab', () => {
     expect(screen.getByRole('toolbar', { name: 'PDF selection menu' })).toBeInTheDocument()
 
     expect(within(menu).getByRole('button', { name: 'Add to chat' })).toBeEnabled()
-    rerender(<PdfViewerTab tab={pdfTab} isActive isAiFeaturesEnabled sendSelectionsImmediately onToggleAiFeatures={onToggleAiFeatures} onAddSelectionToChat={onAddSelectionToChat} />)
+    rerender(<PdfViewerTab tab={pdfTab} isActive isAiFeaturesEnabled sendSelectionsImmediately onAddSelectionToChat={onAddSelectionToChat} />)
     const sendToChat = within(screen.getByRole('toolbar', { name: 'PDF selection menu' })).getByRole('button', { name: 'Send to chat' })
     fireEvent.mouseDown(sendToChat)
     await user.click(sendToChat)
@@ -518,7 +546,7 @@ describe('PdfViewerTab', () => {
     outside.remove()
   })
 
-  it('dismisses captured PDF selection geometry only when its anchor can move', async () => {
+  it('tracks the PDF selection through scrolling and dismisses it on Escape or deactivation', async () => {
     const { rerender } = render(
       <PdfViewerTab tab={tab('stale-selection.pdf')} isActive isAiFeaturesEnabled onAddSelectionToChat={vi.fn()} />,
     )
@@ -529,10 +557,19 @@ describe('PdfViewerTab', () => {
     }
 
     await openMenu()
+    reader.getBoundingClientRect = () => new DOMRect(0, 50, 500, 400)
+    const range = window.getSelection()!.getRangeAt(0)
+    let top = 90
+    Object.defineProperty(range, 'getBoundingClientRect', { value: () => new DOMRect(100, top, 180, 20) })
+    fireEvent.scroll(reader)
+    expect(screen.getByRole('toolbar', { name: 'PDF selection menu' })).toHaveStyle({ top: '82px' })
+    top = 20
     fireEvent.scroll(reader)
     expect(screen.queryByRole('toolbar', { name: 'PDF selection menu' })).not.toBeInTheDocument()
 
-    await openMenu()
+    top = 120
+    fireEvent.scroll(reader)
+    expect(screen.getByRole('toolbar', { name: 'PDF selection menu' })).toBeInTheDocument()
     fireEvent.keyDown(window, { key: 'Escape' })
     expect(screen.queryByRole('toolbar', { name: 'PDF selection menu' })).not.toBeInTheDocument()
 

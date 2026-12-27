@@ -8,8 +8,11 @@ import {
   getThreadTitleText,
   normalizeGeneratedThreadTitle,
   sanitizeRewriteSuggestionsOutput,
+  verifyPdfCitations,
 } from './chat-server.ts'
 import { DEFAULT_ATTACHMENT_BUDGET } from '../src/settings/prompt-config.ts'
+import * as provider from './provider.ts'
+import { createFakeLanguageModel } from './fake-language-model.ts'
 import {
   WRITINGI_ATTACHMENT_DATA_PART_TYPE,
 } from '../src/utils/chat-attachments.ts'
@@ -37,6 +40,132 @@ describe('AI SDK native chat server', () => {
   afterEach(() => {
     delete process.env.AI_WRITING_IDE_FAKE_GEMINI
     vi.restoreAllMocks()
+  })
+
+  it('attributes a follow-up answer to each PDF snapshot in the supplied branch', async () => {
+    process.env.AI_WRITING_IDE_FAKE_GEMINI = '1'
+    vi.spyOn(provider, 'createAssistantModel').mockReturnValue(createFakeLanguageModel(JSON.stringify({ passages: [{
+      text: 'Both sources agree.', citations: [
+        { sourceId: 'old-pdf', excerpt: 'Older evidence.' },
+        { sourceId: 'new-pdf', excerpt: 'New evidence.' },
+        { sourceId: 'other-branch', excerpt: 'Older evidence.' },
+      ],
+    }] })))
+    const snapshot = (id: string, text: string) => ({
+      type: WRITINGI_ATTACHMENT_DATA_PART_TYPE,
+      data: { version: 1, id, label: `${id}.pdf`, text,
+        source: { kind: 'active-document', documentId: `${id}.pdf`, documentKind: 'pdf' } },
+    })
+    const response = await handleChatRequest(new Request('http://localhost/api/chat', {
+      method: 'POST', body: JSON.stringify({ messages: [
+        { id: 'one', role: 'user', parts: [snapshot('old-pdf', 'Older evidence.'), { type: 'text', text: 'First question' }] },
+        { id: 'answer', role: 'assistant', parts: [{ type: 'text', text: 'First answer' }] },
+        { id: 'two', role: 'user', parts: [snapshot('new-pdf', 'New evidence.'), { type: 'text', text: 'Compare them' }] },
+        { id: 'followup', role: 'user', parts: [{ type: 'text', text: 'What do both say?' }] },
+      ] }),
+    }))
+    const events = (await response.text()).split('\n\n').filter((event) => event.startsWith('data: {'))
+      .map((event) => JSON.parse(event.slice(6)))
+    expect(events.find((event) => event.type === 'data-pdf-citations')?.data.citations).toEqual([
+      expect.objectContaining({ verified: true, sourceId: 'old-pdf', label: 'old-pdf.pdf', excerpt: 'Older evidence.' }),
+      expect.objectContaining({ verified: true, sourceId: 'new-pdf', label: 'new-pdf.pdf', excerpt: 'New evidence.' }),
+      expect.objectContaining({ verified: false }),
+    ])
+    expect(events.find((event) => event.type === 'data-pdf-citations')?.data.citations[0]).not.toHaveProperty('pageNumber')
+  })
+
+  it('streams a sourced answer with evidence verified against the submitted PDF snapshot', async () => {
+    process.env.AI_WRITING_IDE_FAKE_GEMINI = '1'
+    const response = await handleChatRequest(new Request('http://localhost/api/chat', {
+      method: 'POST',
+      body: JSON.stringify({
+        messages: [{ id: 'user-pdf', role: 'user', parts: [
+          { type: WRITINGI_ATTACHMENT_DATA_PART_TYPE, data: {
+            version: 1, id: 'attachment-pdf', label: 'paper.pdf', text: 'Evidence from page two.',
+            source: { kind: 'active-document', documentId: 'paper.pdf', documentKind: 'pdf' },
+            pages: [{ pageNumber: 2, start: 0, end: 23 }],
+          } },
+          { type: 'text', text: 'Summarize this PDF.' },
+        ] }],
+      }),
+    }))
+    const events = (await response.text()).split('\n\n')
+      .filter((event) => event.startsWith('data: {'))
+      .map((event) => JSON.parse(event.replace(/^data: /, '')))
+    expect(events.filter((event) => event.type === 'text-delta').map((event) => event.delta).join('')).toContain('Evidence')
+    expect(events).toContainEqual(expect.objectContaining({
+      type: 'data-pdf-citations',
+      data: expect.objectContaining({ citations: [expect.objectContaining({
+        verified: true, excerpt: 'Evidence from page two.', pageNumber: 2,
+      })] }),
+    }))
+  })
+
+  it('anchors evidence to its streamed Markdown passage despite PDF whitespace differences', async () => {
+    process.env.AI_WRITING_IDE_FAKE_GEMINI = '1'
+    const passages = [
+      { text: '## Findings\n\n1. **Economic shift:** AI creates dependency.\n\n',
+        citations: [{ sourceId: 'pdf-1', excerpt: 'AI creates dependency.' }] },
+      { text: '2. **Epistemic shift:** AI generates knowledge.',
+        citations: [{ sourceId: 'pdf-1', excerpt: 'AI generates knowledge.' }] },
+    ]
+    vi.spyOn(provider, 'createAssistantModel').mockReturnValue(createFakeLanguageModel(JSON.stringify({ passages })))
+    const text = 'AI creates\n dependency.\n\nAI generates\u00a0knowledge.'
+    const pageTwo = text.indexOf('AI generates')
+    const response = await handleChatRequest(new Request('http://localhost/api/chat', {
+      method: 'POST', body: JSON.stringify({ messages: [{ id: 'pdf-user', role: 'user', parts: [
+        { type: WRITINGI_ATTACHMENT_DATA_PART_TYPE, data: {
+          version: 1, id: 'pdf-1', label: 'paper.pdf', text,
+          source: { kind: 'explorer-document', documentId: 'paper.pdf', documentKind: 'pdf' },
+          pages: [{ pageNumber: 1, start: 0, end: pageTwo - 2 }, { pageNumber: 2, start: pageTwo, end: text.length }],
+        } },
+        { type: 'text', text: 'Summarize with evidence.' },
+      ] }] }),
+    }))
+    const events = (await response.text()).split('\n\n')
+      .filter((event) => event.startsWith('data: {')).map((event) => JSON.parse(event.slice(6)))
+    expect(events.filter((event) => event.type === 'text-delta').map((event) => event.delta).join(''))
+      .toBe(passages.map((passage) => passage.text).join(''))
+    expect(events.find((event) => event.type === 'data-pdf-citations')?.data.citations).toEqual([
+      expect.objectContaining({ claimEnd: passages[0].text.trimEnd().length, verified: true, excerpt: 'AI creates\n dependency.', pageNumber: 1 }),
+      expect.objectContaining({ claimEnd: passages[0].text.length + passages[1].text.length, verified: true, excerpt: 'AI generates\u00a0knowledge.', pageNumber: 2 }),
+    ])
+    expect(events.some((event) => event.type === 'error')).toBe(false)
+  })
+
+  it('marks incorrect source IDs and excerpts unverified and never invents an ambiguous page', () => {
+    const source = {
+      version: 1 as const, id: 'pdf-1', label: 'paper.pdf', text: 'Same text\n\nSame\ntext',
+      source: { kind: 'active-document' as const, documentId: 'paper.pdf', documentKind: 'pdf' as const },
+      pages: [{ pageNumber: 1, start: 0, end: 9 }, { pageNumber: 2, start: 11, end: 20 }],
+    }
+    const citations = verifyPdfCitations({ passages: [
+      { text: 'First. ', citations: [{ sourceId: 'another-pdf', excerpt: 'Same text' }] },
+      { text: 'Second. ', citations: [{ sourceId: 'pdf-1', excerpt: 'Same.*text' }] },
+      { text: 'Third.', citations: [{ sourceId: 'pdf-1', excerpt: 'Same text' }] },
+      { text: '', citations: [{ sourceId: 'pdf-1', excerpt: 'Same text' }] },
+    ] }, [source])
+    expect(citations[0]).toMatchObject({ claimEnd: 6, verified: false })
+    expect(citations[1]).toMatchObject({ claimEnd: 14, verified: false })
+    expect(citations[2]).toMatchObject({ claimEnd: 21, verified: true, excerpt: 'Same text' })
+    expect(citations[2]).not.toHaveProperty('pageNumber')
+    expect(citations[3]).toMatchObject({ claimEnd: 21, verified: false })
+  })
+
+  it('preserves cancellation for a sourced PDF answer', async () => {
+    process.env.AI_WRITING_IDE_FAKE_GEMINI = '1'
+    const controller = new AbortController()
+    controller.abort()
+    const response = await handleChatRequest(new Request('http://localhost/api/chat', {
+      method: 'POST', signal: controller.signal,
+      body: JSON.stringify({ messages: [{ id: 'pdf', role: 'user', parts: [{
+        type: WRITINGI_ATTACHMENT_DATA_PART_TYPE,
+        data: { version: 1, id: 'a', label: 'paper.pdf', text: 'Evidence', source: { kind: 'active-document', documentId: 'paper.pdf', documentKind: 'pdf' } },
+      }, { type: 'text', text: 'Explain' }] }] }),
+    }))
+    const stream = await response.text()
+    expect(stream).toContain('"type":"abort"')
+    expect(stream).not.toContain('"type":"data-pdf-citations"')
   })
 
   it('returns an AI SDK UI message stream for normal chat', async () => {

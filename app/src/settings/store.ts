@@ -152,7 +152,7 @@ export class AssistantSettingsStore {
     const pending = await readPendingApiKey()
     if (pending?.id === record.id) await commitEncryptedApiKey(record)
     this.publish({ settings: { ...this.state.settings, apiKey }, status: 'unlocked', hasLegacyKey: Boolean(legacyKey && legacyKey !== apiKey) })
-  }, 'Could not unlock the saved key. Check your password and browser storage. The password may be incorrect or the saved record damaged.')
+  }, 'Could not unlock key. Check password or saved data.')
 
   removeApiKey = (): Promise<boolean> => this.run(async () => {
     const legacyKey = normalizeAssistantSettings(readObject(ASSISTANT_SETTINGS_STORAGE_KEY)).apiKey

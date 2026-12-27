@@ -26,3 +26,22 @@ it('returns complete extractable PDF text beyond the former document cap', async
   expect(result.text.endsWith('\n\nLast page')).toBe(true)
   expect(destroy).toHaveBeenCalledOnce()
 })
+
+it('retains physical page ranges in the exact extracted snapshot, including empty pages', async () => {
+  getDocument.mockReturnValue({
+    promise: Promise.resolve({
+      numPages: 3,
+      getPage: vi.fn(async (page: number) => ({
+        getTextContent: async () => ({ items: [{ str: [' First ', ' ', 'Second'][page - 1] }] }),
+      })),
+    }),
+    destroy,
+  })
+
+  const result = await extractPdfText(new File(['pdf'], 'pages.pdf', { type: 'application/pdf' }))
+  expect(result.text).toBe('First\n\nSecond')
+  expect(result.pages).toEqual([
+    { pageNumber: 1, start: 0, end: 5 },
+    { pageNumber: 3, start: 7, end: 13 },
+  ])
+})

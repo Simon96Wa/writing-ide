@@ -34,7 +34,6 @@ import {
   loadEditorSplit,
   loadOpenTabs,
   loadWorkspaceRoot,
-  loadFileEntries,
   saveActiveTab,
   saveLayout,
   saveOpenTabs,
@@ -185,7 +184,7 @@ type AppProps = {
 }
 
 type OpenMode = 'preview' | 'locked'
-type WorkspaceSwitchTarget = 'folder' | 'file' | 'sample'
+type WorkspaceSwitchTarget = 'folder' | 'file'
 type PendingExplorerDeleteRequest = {
   node: TreeNode
 }
@@ -323,18 +322,11 @@ const loadDefaultTabsForTree = async ({
   return tabs
 }
 
-const getWorkspaceSwitchLabels = (target: WorkspaceSwitchTarget) =>
-  target === 'sample'
-    ? {
-        action: 'Open example project',
-        saveAndContinue: 'Save and open example project',
-        discardAndContinue: 'Discard and open example project',
-      }
-    : {
-        action: target === 'file' ? 'Open a file' : 'Open a new folder',
-        saveAndContinue: 'Save and continue',
-        discardAndContinue: 'Discard and continue',
-      }
+const getWorkspaceSwitchLabels = (target: WorkspaceSwitchTarget) => ({
+  action: target === 'file' ? 'Open a file' : 'Open a new folder',
+  saveAndContinue: 'Save and continue',
+  discardAndContinue: 'Discard and continue',
+})
 
 const collectNodeIds = (node: TreeNode): string[] => {
   if (!isDirectoryNode(node)) {
@@ -508,12 +500,8 @@ function App({
   )
   const [appSupportState] = useState(() => getAppSupportState())
   const [storedWorkspaceRoot] = useState(() => loadWorkspaceRoot())
-  const [legacyFileEntries] = useState(() => loadFileEntries())
   const enableSampleWorkspace = sampleWorkspaceEnabled ?? workspaceFileAccess === browserWorkspaceFileAccess
   const storedOpenTabsRef = useRef<StoredOpenTab[]>(loadOpenTabs())
-  const hasRestorableExplorerEntriesRef = useRef(
-    Boolean(storedWorkspaceRoot || legacyFileEntries.length),
-  )
   const assistantSettingsState = useSyncExternalStore(
     useCallback((listener) => assistantSettingsStore.subscribe(listener), []),
     useCallback(() => assistantSettingsStore.getState(), []),
@@ -672,7 +660,17 @@ function App({
   const [didFinishInitialWorkspaceRestore, setDidFinishInitialWorkspaceRestore] = useState(false)
   const [editorSplitResetVersion, setEditorSplitResetVersion] = useState(0)
   const [restoredDocumentIds, setRestoredDocumentIds] = useState<Record<string, string>>({})
-  const [tabWarning, setTabWarning] = useState<string | null>(null)
+  const [tabWarnings, setTabWarnings] = useState<Record<string, string>>({})
+  const setTabWarning = useCallback((tabId: string, message: string) => {
+    setTabWarnings((current) => ({ ...current, [tabId]: message }))
+  }, [])
+  const dismissTabWarning = useCallback((tabId: string) => {
+    setTabWarnings((current) => {
+      const next = { ...current }
+      delete next[tabId]
+      return next
+    })
+  }, [])
   const [pendingDocumentDeparture, setPendingDocumentDeparture] =
     useState<PendingDocumentDeparture<DocumentDepartureContext> | null>(null)
   const [pendingExplorerDeleteRequest, setPendingExplorerDeleteRequest] =
@@ -689,6 +687,7 @@ function App({
     documentId: string
     requestId: string
     source: WritingiAttachmentSnapshot['source']
+    citation?: { excerpt: string, pageNumber?: number }
   } | null>(null)
   const sourceRequestRef = useRef(0)
   const attachmentCaptureGenerationRef = useRef(0)
@@ -939,6 +938,16 @@ function App({
     [pendingDocumentDeparture],
   )
 
+  const coveredWorkspaceRef = useRef<{
+    explorer: ExplorerWorkingSet
+    tabs: OpenTab[]
+    activeTabId: string | null
+    checkedFiles: Set<string>
+    chatOpen: boolean
+    status: typeof status
+    message: string | null
+  } | null>(null)
+
   const updateOpenTabs = useCallback((
     nextTabsOrUpdater: OpenTab[] | ((prev: OpenTab[]) => OpenTab[]),
   ) => {
@@ -946,9 +955,15 @@ function App({
       typeof nextTabsOrUpdater === 'function'
         ? nextTabsOrUpdater(openTabsRef.current)
         : nextTabsOrUpdater
+    const previousTabs = openTabsRef.current
     openTabsRef.current = nextTabs
     setOpenTabs(nextTabs)
     const openTabIds = new Set(nextTabs.map((tab) => tab.id))
+    // Help hides the real tabs without closing them or clearing their save state.
+    coveredWorkspaceRef.current?.tabs.forEach((tab) => openTabIds.add(tab.id))
+    if (previousTabs.some((tab) => !openTabIds.has(tab.id))) {
+      setTabWarnings((current) => Object.fromEntries(Object.entries(current).filter(([id]) => openTabIds.has(id))))
+    }
     for (const tabId of pausedAutoSaveTabsRef.current) {
       if (!openTabIds.has(tabId)) pausedAutoSaveTabsRef.current.delete(tabId)
     }
@@ -975,8 +990,8 @@ function App({
     clearScheduledSave(tabId)
     pausedAutoSaveTabsRef.current.add(tabId)
     setTabSaveStates((previous) => ({ ...previous, [tabId]: 'paused' }))
-    setTabWarning('Could not reload this file while it has unsaved changes or is saving. Automatic saving is paused. Saving may overwrite changes made outside Writingi; save or close the document before reopening.')
-  }, [clearScheduledSave])
+    setTabWarning(tabId, 'Could not reload this file while it has unsaved changes or is saving. Automatic saving is paused. Saving may overwrite changes made outside Writingi; save or close the document before reopening.')
+  }, [clearScheduledSave, setTabWarning])
 
   const clearSaveError = useCallback((tabId: string) => {
     const timer = saveErrorTimersRef.current.get(tabId)
@@ -1011,7 +1026,7 @@ function App({
       })
     }, 5_000)
     saveErrorTimersRef.current.set(tabId, errorTimer)
-    setTabWarning('Could not save the file.')
+    setTabWarning(tabId, 'Could not save the file.')
   }, [])
 
   useEffect(() => {
@@ -1043,24 +1058,22 @@ function App({
       tree: workspace.tree,
       readFile: sampleWorkspaceFileAccess.readFile,
     })
-    clearAllSaveErrors()
     setWorkspaceMode('sample')
+    setChatOpen(true)
     setExplorerWorkingSet(createExplorerWorkingSet({ directories: [workspace.tree] }))
     updateOpenTabs(defaultTabs)
     setActiveTabId(defaultTabs[0]?.id ?? null)
     setCheckedFiles(new Set())
-    setTabWarning(null)
     documentDepartureControllerRef.current?.cancel()
     setStatus('ready')
     setMessage(null)
-  }, [clearAllSaveErrors, enableSampleWorkspace, updateOpenTabs])
+  }, [enableSampleWorkspace, setExplorerWorkingSet, updateOpenTabs])
 
   const resetWorkspaceState = useCallback(() => {
     clearAllSaveErrors()
     updateOpenTabs([])
     setActiveTabId(null)
     setCheckedFiles(new Set())
-    setTabWarning(null)
     documentDepartureControllerRef.current?.cancel()
   }, [clearAllSaveErrors, updateOpenTabs])
 
@@ -1075,18 +1088,25 @@ function App({
     setMessage(null)
   }, [resetWorkspaceState, restorePanelViewAfterOnboarding])
 
-  const restoreRealWorkspace = useCallback(async ({
-    onFailure = 'empty',
-  }: {
-    onFailure?: 'empty' | 'preserve'
-  } = {}) => {
+  const leaveSampleWorkspace = useCallback(() => {
+    const workspace = coveredWorkspaceRef.current
+    coveredWorkspaceRef.current = null
+    workspaceModeRef.current = 'real'
+    setWorkspaceMode('real')
+    restorePanelViewAfterOnboarding()
+    setExplorerWorkingSet(workspace?.explorer ?? createExplorerWorkingSet())
+    updateOpenTabs(workspace?.tabs ?? [])
+    setActiveTabId(workspace?.activeTabId ?? null)
+    setCheckedFiles(workspace?.checkedFiles ?? new Set())
+    if (workspace) setChatOpen(workspace.chatOpen)
+    setStatus(workspace?.status ?? 'idle')
+    setMessage(workspace?.message ?? null)
+  }, [restorePanelViewAfterOnboarding, setExplorerWorkingSet, updateOpenTabs])
+
+  const restoreRealWorkspace = useCallback(async () => {
     setStatus('loading')
     setMessage(null)
     const isMigratingLegacyWorkspace = storedWorkspaceRoot !== null
-    if (workspaceModeRef.current === 'sample') {
-      workspaceModeRef.current = 'real'
-      resetWorkspaceState()
-    }
 
     try {
       const restoredWorkspacesPromise = isMigratingLegacyWorkspace
@@ -1116,9 +1136,6 @@ function App({
         restoredFavoritesPromise,
       ])
       if (!restoredWorkspaces.length && !restoredFiles.length && !restoredFavorites.length) {
-        if (onFailure === 'empty') {
-          showEmptyWorkspace()
-        }
         return false
       }
 
@@ -1174,11 +1191,14 @@ function App({
         }
       }
 
+      const restoredActiveTabId = storedActiveTabId
+        ? restoredIds[storedActiveTabId] ?? await resolvePersistedDocumentId(storedActiveTabId)
+        : null
       const builderTab = openTabsRef.current.find((tab) => tab.kind === 'prompt-builder')
       const nextTabs = builderTab ? [...restoredTabs, builderTab] : restoredTabs
 
       clearAllSaveErrors()
-      hasRestorableExplorerEntriesRef.current = true
+      workspaceModeRef.current = 'real'
       restorePanelViewAfterOnboarding()
       setWorkspaceMode('real')
       setExplorerWorkingSet(restoredWorkingSet)
@@ -1191,28 +1211,19 @@ function App({
       // supplied the canonical Document records.
       clearFileEntries()
       updateOpenTabs(nextTabs)
-      const restoredActiveTabId = storedActiveTabId
-        ? await resolvePersistedDocumentId(storedActiveTabId)
-        : null
       const activeTabExists = nextTabs.some((tab) => tab.id === restoredActiveTabId)
       setActiveTabId(builderTab?.id ?? (activeTabExists ? restoredActiveTabId : nextTabs[0]?.id ?? null))
       setCheckedFiles(new Set())
-      setTabWarning(null)
       documentDepartureControllerRef.current?.cancel()
       setStatus('ready')
       setMessage(null)
       return true
     } catch {
-      if (onFailure === 'empty') {
-        showEmptyWorkspace()
-      }
       return false
     }
   }, [
     clearAllSaveErrors,
-    resetWorkspaceState,
     restorePanelViewAfterOnboarding,
-    showEmptyWorkspace,
     updateOpenTabs,
     workspaceFileAccess,
     storedWorkspaceRoot,
@@ -1433,10 +1444,10 @@ function App({
   const missingApiKeyMessage = assistantSettings.apiKey.trim()
     ? null
     : assistantSettingsState.status === 'locked'
-      ? 'Your Gemini key is locked. Open Settings to unlock it before using AI features.'
+      ? 'Gemini API key is locked.'
       : assistantSettingsState.hasLegacyKey
-        ? 'Open Settings to encrypt your existing Gemini key before using AI features.'
-        : 'No Gemini API key available. Open Settings to add or unlock one before sending chat requests.'
+        ? 'Gemini API key needs encryption.'
+        : 'No Gemini API key available.'
 
   useEffect(() => {
     const handleResize = () => {
@@ -1519,12 +1530,14 @@ function App({
 
   const handleSaveTab = useCallback((tabId: string) => {
     clearScheduledSave(tabId)
-    const tab = openTabsRef.current.find((t) => t.id === tabId)
-    if (!tab) return Promise.resolve(false)
+    // A scheduled save belongs to the workspace that queued it, even under Help.
+    const tabsForSave = () => coveredWorkspaceRef.current?.tabs ?? openTabsRef.current
     if (!workspaceCapabilities.canSave) {
-      setTabWarning(SAMPLE_WORKSPACE_SAVE_MESSAGE)
+      setTabWarning(tabId, SAMPLE_WORKSPACE_SAVE_MESSAGE)
       return Promise.resolve(false)
     }
+    const tab = tabsForSave().find((t) => t.id === tabId)
+    if (!tab) return Promise.resolve(false)
     if (tab.kind === 'pdf' && !tab.isDirty) return Promise.resolve(true)
 
     // PDF.js' stock viewer ignores another save while saveDocument() is in
@@ -1537,7 +1550,7 @@ function App({
     setTabSaveStates((prev) => ({ ...prev, [tabId]: 'saving' }))
     const previousSave = inFlightSave ?? Promise.resolve(true)
     const save = previousSave.then(async () => {
-      const currentTab = openTabsRef.current.find((candidate) => candidate.id === tabId)
+      const currentTab = tabsForSave().find((candidate) => candidate.id === tabId)
       if (!currentTab) return true
 
       const contentToPersist = currentTab.content
@@ -1570,7 +1583,7 @@ function App({
         return false
       }
 
-      const latestTab = openTabsRef.current.find((candidate) => candidate.id === tabId)
+      const latestTab = tabsForSave().find((candidate) => candidate.id === tabId)
       const pendingPdfBytes = pendingPdfBytesRef.current.get(tabId)
       const didPersistLatestContent = currentTab.kind === 'pdf'
         ? !pdfMutationSerializersRef.current.has(tabId) && pendingPdfBytes === pdfBytesToPersist
@@ -1583,10 +1596,12 @@ function App({
         pendingPdfBytesRef.current.delete(tabId)
       }
       if (didPersistLatestContent) {
-        if (pausedAutoSaveTabsRef.current.delete(tabId)) setTabWarning(null)
-        updateOpenTabs((prev) => prev.map((candidate) => (
-          candidate.id === tabId ? { ...candidate, isDirty: false } : candidate
-        )))
+        if (pausedAutoSaveTabsRef.current.delete(tabId)) dismissTabWarning(tabId)
+        const savedTabs = tabsForSave().map((candidate) =>
+          candidate.id === tabId ? { ...candidate, isDirty: false } : candidate,
+        )
+        if (coveredWorkspaceRef.current) coveredWorkspaceRef.current.tabs = savedTabs
+        else updateOpenTabs(savedTabs)
       }
       setTabSaveStates((prev) => {
         if (didPersistLatestContent) return { ...prev, [tabId]: 'saved' }
@@ -1604,7 +1619,7 @@ function App({
       }
     })
     return save
-  }, [activeWorkspaceFileAccess, clearSaveError, clearScheduledSave, showSaveError, updateOpenTabs, workspaceCapabilities.canSave])
+  }, [activeWorkspaceFileAccess, clearSaveError, clearScheduledSave, dismissTabWarning, setTabWarning, showSaveError, updateOpenTabs, workspaceCapabilities.canSave])
 
   const scheduleSaveTab = useCallback((tabId: string) => {
     if (reopenRequestsRef.current.has(tabId)) {
@@ -1704,7 +1719,7 @@ function App({
     let cancelled = false
     const tryAutoRestore = async () => {
       try {
-        const didRestore = await restoreRealWorkspace({ onFailure: 'preserve' })
+        const didRestore = await restoreRealWorkspace()
         if (didRestore && !cancelled) {
           return
         }
@@ -1741,7 +1756,6 @@ function App({
     try {
       const workspace = await workspaceFileAccess.pickWorkspace()
       workspaceModeRef.current = 'real'
-      hasRestorableExplorerEntriesRef.current = true
       restorePanelViewAfterOnboarding()
       setWorkspaceMode('real')
       setExplorerWorkingSet(createExplorerWorkingSet({ directories: [workspace.tree] }))
@@ -1772,14 +1786,11 @@ function App({
       const workspace = workspaceFileAccess.pickAdditionalWorkspace
         ? await workspaceFileAccess.pickAdditionalWorkspace()
         : await workspaceFileAccess.pickWorkspace()
-      const currentDirectories = explorerWorkingSetRef.current.directories.length
-        ? explorerWorkingSetRef.current.directories
-        : getDirectoryTrees(tree)
+      if (workspaceModeRef.current === 'sample') leaveSampleWorkspace()
       setExplorerWorkingSet(addDirectoryToExplorerWorkingSet(
-        { ...explorerWorkingSetRef.current, directories: currentDirectories },
+        explorerWorkingSetRef.current,
         workspace.tree,
       ))
-      hasRestorableExplorerEntriesRef.current = true
       setStatus('ready')
     } catch (error) {
       if (error instanceof WorkspaceAccessUnsupportedError) {
@@ -1794,7 +1805,7 @@ function App({
       setStatus('error')
       setMessage('Could not read the selected Directory.')
     }
-  }, [tree, workspaceFileAccess])
+  }, [leaveSampleWorkspace, setExplorerWorkingSet, tree, workspaceFileAccess])
 
   const refreshOpenDocument = useCallback(async (tabId: string, fileAccess: WorkspaceFileAccess) => {
     const request = {}
@@ -1830,7 +1841,7 @@ function App({
       if (!current) return
       if (current !== tab || current.isDirty || saveTimersRef.current.has(tabId) || saveQueuesRef.current.has(tabId)) {
         if (current.isDirty || saveTimersRef.current.has(tabId) || saveQueuesRef.current.has(tabId)) pauseAutoSaveForReopen(tabId)
-        else setTabWarning('The document changed while it was being reloaded. Please reopen it again.')
+        else setTabWarning(tabId, 'The document changed while it was being reloaded. Please reopen it again.')
         return
       }
       if (pdfFile || (content !== undefined && content !== tab.content)) {
@@ -1838,25 +1849,18 @@ function App({
           ? { ...candidate, ...(pdfFile ? { pdfFile } : { content: content! }) }
           : candidate))
       }
-      setTabWarning(null)
+      dismissTabWarning(tabId)
     } catch {
       if (reopenRequestsRef.current.get(tabId) === request && openTabsRef.current.includes(tab)) {
-        setTabWarning(`Could not reload ${tab.name}. The open document has not been changed.`)
+        setTabWarning(tabId, `Could not reload ${tab.name}. The open document has not been changed.`)
       }
     } finally {
       if (reopenRequestsRef.current.get(tabId) === request) reopenRequestsRef.current.delete(tabId)
     }
-  }, [pauseAutoSaveForReopen, updateOpenTabs])
+  }, [dismissTabWarning, pauseAutoSaveForReopen, setTabWarning, updateOpenTabs])
 
   const addFileEntryToExplorer = useCallback(async (result: FileEntrySnapshot) => {
-    const isLeavingSampleWorkspace = workspaceModeRef.current === 'sample'
-    workspaceModeRef.current = 'real'
-    hasRestorableExplorerEntriesRef.current = true
-    restorePanelViewAfterOnboarding()
-    setWorkspaceMode('real')
-    if (isLeavingSampleWorkspace) {
-      resetWorkspaceState()
-    }
+    if (workspaceModeRef.current === 'sample') leaveSampleWorkspace()
     const currentFiles = result.replacedFileEntryId
       ? explorerWorkingSetRef.current.fileEntries.filter((file) => file.id !== result.replacedFileEntryId)
       : explorerWorkingSetRef.current.fileEntries
@@ -1866,17 +1870,7 @@ function App({
         createExplorerWorkingSet({ fileEntries: currentFiles }),
         result.file,
       ).fileEntries
-    const currentDirectories = isLeavingSampleWorkspace
-      ? []
-      : explorerWorkingSetRef.current.directories.length
-        ? explorerWorkingSetRef.current.directories
-        : getDirectoryTrees(tree)
-    if (isLeavingSampleWorkspace) {
-      setExplorerWorkingSet(createExplorerWorkingSet({ fileEntries: nextFiles }))
-    }
-    if (!isLeavingSampleWorkspace) {
-      setExplorerWorkingSet(createExplorerWorkingSet({ fileEntries: nextFiles, directories: currentDirectories }))
-    }
+    setExplorerWorkingSet({ ...explorerWorkingSetRef.current, fileEntries: nextFiles })
     if (result.replacedFileEntryId) {
       const previousId = result.replacedFileEntryId
       updateOpenTabs((tabs) => tabs.map((tab) => (
@@ -1926,7 +1920,7 @@ function App({
     }
     updateOpenTabs((tabs) => openTabAsPreview(tabs, newTab))
     setActiveTabId(result.file.id)
-  }, [refreshOpenDocument, resetWorkspaceState, restorePanelViewAfterOnboarding, tree, updateOpenTabs, workspaceFileAccess])
+  }, [leaveSampleWorkspace, refreshOpenDocument, setExplorerWorkingSet, updateOpenTabs, workspaceFileAccess])
 
   const handlePickFile = useCallback(async () => {
     if (!workspaceFileAccess.pickFile) {
@@ -2085,7 +2079,6 @@ function App({
     ))))
     void workspaceFileAccess.removeFileEntry?.(fileId)
     if (!nextFiles.length && explorerWorkingSetRef.current.directories.length === 0) {
-      hasRestorableExplorerEntriesRef.current = false
       setStatus('idle')
     }
   }, [favorites, workspaceFileAccess])
@@ -2118,7 +2111,6 @@ function App({
       }
       setCheckedFiles((prev) => new Set(Array.from(prev).filter((id) => workspaceFileAccess.hasNode(id))))
       if (!refreshedDirectories.length && refreshedFiles.length === 0) {
-        hasRestorableExplorerEntriesRef.current = false
         setStatus('idle')
       } else {
         setStatus('ready')
@@ -2202,7 +2194,6 @@ function App({
     target: WorkspaceSwitchTarget,
     onContinue: () => void | Promise<void>,
   ) => {
-    setTabWarning(null)
     void getDocumentDepartureController().request({
       affectedTabIds: openTabsRef.current.map((tab) => tab.id),
       context: { kind: 'workspace-switch', target },
@@ -2212,32 +2203,32 @@ function App({
 
   const handleOpenSampleWorkspace = useCallback(() => {
     setIsAssistantSettingsOpen(false)
-    if (workspaceMode === 'sample') {
-      return
+    if (!enableSampleWorkspace || workspaceMode === 'sample' || status === 'loading' || coveredWorkspaceRef.current) return
+    coveredWorkspaceRef.current = {
+      explorer: explorerWorkingSetRef.current,
+      tabs: openTabsRef.current,
+      activeTabId,
+      checkedFiles,
+      chatOpen,
+      status,
+      message,
     }
-
-    requestWorkspaceSwitch('sample', async () => {
-      await showSampleWorkspace()
-    })
-  }, [requestWorkspaceSwitch, showSampleWorkspace, workspaceMode])
+    void showSampleWorkspace()
+  }, [activeTabId, chatOpen, checkedFiles, enableSampleWorkspace, message, showSampleWorkspace, status, workspaceMode])
 
   const handleToggleSampleWorkspace = useCallback(() => {
+    if (status === 'loading') return
     setIsAssistantSettingsOpen(false)
-    if (workspaceMode === 'sample') {
-      if (hasRestorableExplorerEntriesRef.current) {
-        void restoreRealWorkspace()
-        return
-      }
-
-      showEmptyWorkspace()
-      return
-    }
-
-    handleOpenSampleWorkspace()
-  }, [handleOpenSampleWorkspace, restoreRealWorkspace, showEmptyWorkspace, workspaceMode])
+    if (workspaceMode === 'sample') leaveSampleWorkspace()
+    else handleOpenSampleWorkspace()
+  }, [handleOpenSampleWorkspace, leaveSampleWorkspace, status, workspaceMode])
 
   const handleRequestAddDirectory = useCallback(() => {
-    if (workspaceMode === 'real' && tree) {
+    if (workspaceMode === 'sample') {
+      requestWorkspaceSwitch('folder', handlePickAdditionalFolder)
+      return
+    }
+    if (tree) {
       void handlePickAdditionalFolder()
       return
     }
@@ -2285,11 +2276,13 @@ function App({
 
   // Sync save on page unload
   useEffect(() => {
-    if (!didFinishInitialWorkspaceRestore || workspaceMode !== 'real') return
+    if (!didFinishInitialWorkspaceRestore) return
     const handleUnload = (event: BeforeUnloadEvent) => {
-      const currentTabs = openTabsRef.current
+      if (workspaceMode === 'sample' && !coveredWorkspaceRef.current) return
+      const currentTabs = coveredWorkspaceRef.current?.tabs ?? openTabsRef.current
       saveOpenTabs(currentTabs.filter((tab) => tab.kind !== 'prompt-builder').map((tab) => ({ id: tab.id, name: tab.name, isPinned: tab.isPinned })))
-      saveActiveTab(activeTabId === PROMPT_BUILDER_TAB_ID ? null : activeTabId)
+      const selectedId = coveredWorkspaceRef.current ? coveredWorkspaceRef.current.activeTabId : activeTabId
+      saveActiveTab(selectedId === PROMPT_BUILDER_TAB_ID ? null : selectedId)
 
       if (!currentTabs.some((tab) => tab.isDirty)) {
         return
@@ -2305,7 +2298,7 @@ function App({
   const handleOpenFile = useCallback(
     async (node: FileNode, openMode: OpenMode = 'preview', refreshExisting = true) => {
       if (!isEditableFile(node.name) && !isPdfDocument(node.name)) {
-        setTabWarning('Could not open the selected file.')
+        setMessage('Could not open the selected file.')
         return
       }
       const alreadyOpen = openTabsRef.current.find((tab) => tab.id === (node.documentId ?? node.id))
@@ -2322,7 +2315,7 @@ function App({
           if (reopenRequestsRef.current.get(alreadyOpen.id) !== resolvingRequest) return
           reopenRequestsRef.current.delete(alreadyOpen.id)
         }
-        setTabWarning('Could not open the selected file.')
+        setMessage('Could not open the selected file.')
         return
       }
       if (alreadyOpen && resolvingRequest) {
@@ -2340,8 +2333,6 @@ function App({
         refreshDocumentViews()
         if (refreshExisting) {
           await refreshOpenDocument(existing.id, activeWorkspaceFileAccess)
-        } else {
-          setTabWarning(null)
         }
         return
       }
@@ -2375,7 +2366,6 @@ function App({
         )
         setActiveTabId(document.id)
         refreshDocumentViews()
-        setTabWarning(null)
       } catch (error) {
         if (error instanceof ExplorerEntryUnavailableError) {
           if (explorerWorkingSetRef.current.fileEntries.some((file) => file.id === document.id)) {
@@ -2384,7 +2374,7 @@ function App({
             await handleRefreshWorkspace()
           }
         }
-        setTabWarning('Could not open the selected file.')
+        setMessage('Could not open the selected file.')
       }
     },
     [activeWorkspaceFileAccess, handleRefreshWorkspace, pauseAutoSaveForReopen, refreshDocumentViews, refreshOpenDocument, removeFileEntryFromExplorer, updateOpenTabs],
@@ -2405,7 +2395,7 @@ function App({
     }, openMode, false)
   }, [fileLookup, handleOpenFile])
 
-  const handleOpenSource = useCallback(async (source: WritingiAttachmentSnapshot['source']) => {
+  const handleOpenSource = useCallback(async (source: WritingiAttachmentSnapshot['source'], citation?: { excerpt: string, pageNumber?: number }) => {
     const request = ++sourceRequestRef.current
     setSourceNavigation(null)
     const { documentId } = source
@@ -2416,7 +2406,7 @@ function App({
       kind: 'file',
     }, 'preview', false)
     if (request === sourceRequestRef.current && openTabsRef.current.some((tab) => tab.id === documentId)) {
-      setSourceNavigation({ documentId, source, requestId: globalThis.crypto.randomUUID() })
+      setSourceNavigation({ documentId, source, citation, requestId: globalThis.crypto.randomUUID() })
     }
   }, [fileLookup, handleOpenFile])
 
@@ -2519,7 +2509,6 @@ function App({
       )))
     }
     replaceDirectoryTree(nextTree)
-    setTabWarning(null)
     return renamedNode
   }, [
     activeWorkspaceFileAccess,
@@ -2603,7 +2592,6 @@ function App({
     } else if (nextTree) {
       replaceDirectoryTree(nextTree)
     }
-    setTabWarning(null)
     return movedNode
   }, [
     activeWorkspaceFileAccess,
@@ -2629,7 +2617,7 @@ function App({
 
   const deleteExplorerNode = useCallback(async (node: TreeNode) => {
     if (!workspaceCapabilities.canDelete) {
-      setTabWarning(SAMPLE_WORKSPACE_READ_ONLY_MESSAGE)
+      setMessage(SAMPLE_WORKSPACE_READ_ONLY_MESSAGE)
       return
     }
 
@@ -2663,9 +2651,8 @@ function App({
       cleanupDeletedWorkspaceState(node)
       replaceDirectoryTree(nextTree)
       setPendingExplorerDeleteRequest(null)
-      setTabWarning(null)
     } catch {
-      setTabWarning(
+      setMessage(
         isDirectoryNode(node)
           ? 'Could not delete the selected folder.'
           : 'Could not delete the selected file.',
@@ -2681,7 +2668,6 @@ function App({
 
   const handleRequestDeleteExplorerItem = useCallback((node: TreeNode) => {
     setPendingExplorerDeleteRequest({ node })
-    setTabWarning(null)
   }, [])
 
   const handleCancelExplorerDelete = useCallback(() => {
@@ -2747,7 +2733,6 @@ function App({
     void workspaceFileAccess.removeWorkspace?.(directoryId)
 
     if (!nextDirectories.length && explorerWorkingSetRef.current.fileEntries.length === 0) {
-      hasRestorableExplorerEntriesRef.current = false
       setStatus('idle')
     }
   }, [favorites, workspaceFileAccess])
@@ -2817,7 +2802,6 @@ function App({
 
     const requestedTabIds = requestedTabs.map((tab) => tab.id)
 
-    setTabWarning(null)
     void getDocumentDepartureController().request({
       affectedTabIds: requestedTabIds,
       context: { kind: 'close-tabs', action },
@@ -2850,7 +2834,6 @@ function App({
 
   const handleSelectTab = useCallback((tabId: string) => {
     setActiveTabId(tabId)
-    setTabWarning(null)
   }, [])
 
   const handleLockTab = useCallback((tabId: string) => {
@@ -2861,7 +2844,7 @@ function App({
 
   const handleTabContentChange = useCallback((tabId: string, content: string) => {
     if (workspaceCapabilities.readOnly) {
-      setTabWarning(SAMPLE_WORKSPACE_READ_ONLY_MESSAGE)
+      setTabWarning(tabId, SAMPLE_WORKSPACE_READ_ONLY_MESSAGE)
       return
     }
     updateOpenTabs((prev) =>
@@ -2870,18 +2853,18 @@ function App({
       ),
     )
     scheduleSaveTab(tabId)
-  }, [scheduleSaveTab, updateOpenTabs, workspaceCapabilities.readOnly])
+  }, [scheduleSaveTab, setTabWarning, updateOpenTabs, workspaceCapabilities.readOnly])
 
   const handlePdfMutation = useCallback((tabId: string, serializePdf: () => Promise<Uint8Array>) => {
     if (workspaceCapabilities.readOnly) {
-      setTabWarning(SAMPLE_WORKSPACE_READ_ONLY_MESSAGE)
+      setTabWarning(tabId, SAMPLE_WORKSPACE_READ_ONLY_MESSAGE)
       return
     }
     pdfMutationSerializersRef.current.set(tabId, serializePdf)
     updateOpenTabs((prev) => prev.map((tab) => (
       tab.id === tabId ? { ...tab, isDirty: true, isPinned: true } : tab
     )))
-  }, [updateOpenTabs, workspaceCapabilities.readOnly])
+  }, [setTabWarning, updateOpenTabs, workspaceCapabilities.readOnly])
 
   const readPersistedPdf = useCallback((tabId: string) => {
     if (!activeWorkspaceFileAccess.readBinaryFile) {
@@ -3036,8 +3019,7 @@ function App({
     setIsAssistantSettingsOpen(false)
 
     if (workspaceMode === 'sample') {
-      if (hasRestorableExplorerEntriesRef.current) void restoreRealWorkspace()
-      else showEmptyWorkspace()
+      handleToggleSampleWorkspace()
       return
     }
 
@@ -3045,9 +3027,8 @@ function App({
   }, [
     isAssistantSettingsOpen,
     resetPanelLayout,
-    restoreRealWorkspace,
+    handleToggleSampleWorkspace,
     showAllPanels,
-    showEmptyWorkspace,
     workspaceMode,
   ])
 
@@ -3319,6 +3300,8 @@ function App({
             isSettingsOpen={isAssistantSettingsOpen}
             onOpenPromptBuilder={handleOpenPromptBuilder}
             isPromptBuilderActive={activeTabId === PROMPT_BUILDER_TAB_ID}
+            isAiFeaturesEnabled={isAiFeaturesEnabled}
+            onToggleAiFeatures={handleToggleAiFeatures}
           />
           {connectivityState.isOffline ? (
             <div className="app-connectivity-indicator" role="status">
@@ -3346,6 +3329,7 @@ function App({
           ) : null}
           <main
             className="workspace"
+            inert={workspaceMode === 'sample' && status === 'loading' ? true : undefined}
             data-responsive-mode={panelState.mode}
             data-responsive-active-panel={
               panelState.mode === 'single-panel'
@@ -3416,6 +3400,7 @@ function App({
                     <ChatPanel
                       mode={effectiveChatNavigationMode}
                       missingApiKeyMessage={missingApiKeyMessage}
+                      apiKeyActionLabel={assistantSettingsState.status === 'locked' ? 'Unlock' : assistantSettingsState.hasLegacyKey ? 'Secure key' : 'Add API Key'}
                       unavailableMessage={connectivityState.unavailableMessage}
                       isOverviewLoading={isChatOverviewLoading}
                       isThreadLoading={isSelectedThreadLoading}
@@ -3474,11 +3459,9 @@ function App({
                   restoredDocumentIds={restoredDocumentIds}
                   isInitialWorkspaceRestorePending={!didFinishInitialWorkspaceRestore}
                   isReadOnly={workspaceCapabilities.readOnly}
-                  readOnlyNotice={
-                    workspaceCapabilities.readOnly && activeTab?.kind !== 'prompt-builder' ? SAMPLE_WORKSPACE_READ_ONLY_MESSAGE : null
-                  }
-                  tabWarning={tabWarning}
-                  pdfWarning={null}
+                  readOnlyNotice={workspaceCapabilities.readOnly ? SAMPLE_WORKSPACE_READ_ONLY_MESSAGE : null}
+                  tabWarnings={tabWarnings}
+                  onDismissTabWarning={dismissTabWarning}
                   panelSize={workspaceLayout.editor}
                   closeConfirmState={closeConfirmState}
                   onCloseTab={handleRequestCloseTab}
@@ -3502,7 +3485,6 @@ function App({
                   onHighlightContextSelectionChange={handleHighlightContextSelectionChange}
                   onSavedHighlightsChange={handleSavedHighlightsChange}
                   isAiFeaturesEnabled={isAiFeaturesEnabled}
-                  onToggleAiFeatures={handleToggleAiFeatures}
                   isAssistantAvailable={connectivityState.isAvailable}
                   modelOptions={assistantModelOptions}
                   selectedModelId={assistantSettings.modelId}

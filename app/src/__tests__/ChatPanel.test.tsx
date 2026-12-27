@@ -9,7 +9,7 @@ import {
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ChatModelAdapter, ThreadMessageLike } from '@assistant-ui/react'
-import { useEffect, useState } from 'react'
+import { Profiler, useEffect, useState } from 'react'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { ChatPanel, type ImmediateSelection } from '../components/ChatPanel'
 import type { SlashCommand } from '../settings/prompt-config'
@@ -102,6 +102,7 @@ const renderChatPanel = ({
   isThreadLoading = false,
   warning = null,
   missingApiKeyMessage = null,
+  apiKeyActionLabel,
   unavailableMessage = null,
   onOpenSettings = vi.fn(),
   onOpenOverview = vi.fn(),
@@ -132,6 +133,7 @@ const renderChatPanel = ({
   isThreadLoading?: boolean
   warning?: string | null
   missingApiKeyMessage?: string | null
+  apiKeyActionLabel?: string
   unavailableMessage?: string | null
   onOpenSettings?: () => void
   onOpenOverview?: () => void
@@ -182,6 +184,7 @@ const renderChatPanel = ({
         <ChatPanel
           mode={mode}
         missingApiKeyMessage={missingApiKeyMessage}
+        apiKeyActionLabel={apiKeyActionLabel}
         unavailableMessage={unavailableMessage}
           isOverviewLoading={isOverviewLoading}
           isThreadLoading={isThreadLoading}
@@ -336,6 +339,47 @@ describe('immediate selection sends', () => {
 })
 
 describe('ChatPanel', () => {
+  it('reveals a saved verified PDF excerpt on focus and opens its source', async () => {
+    const user = userEvent.setup()
+    const source = { kind: 'active-document' as const, documentId: 'paper.pdf', documentKind: 'pdf' as const }
+    const onOpenSource = vi.fn()
+    renderChatPanel({ onOpenSource, messages: [{
+      id: 'answer', role: 'assistant', status: { type: 'complete', reason: 'stop' },
+      content: [
+        { type: 'text', text: '**A finding.**' },
+        { type: 'data-pdf-citations', data: { citations: [{
+          claimEnd: 14, verified: true, source, label: 'paper.pdf', excerpt: 'Original excerpt', pageNumber: 2,
+        }] } },
+      ],
+    }] })
+    const marker = await screen.findByRole('button', { name: /source 1/i })
+    marker.focus()
+    expect(await screen.findByText('Original excerpt')).toBeInTheDocument()
+    expect(screen.getByText(/paper.pdf.*2/)).toBeInTheDocument()
+    await user.keyboard('{Enter}')
+    expect(onOpenSource).toHaveBeenCalledWith(source, { excerpt: 'Original excerpt', pageNumber: 2 })
+    await user.click(marker)
+    expect(onOpenSource).toHaveBeenCalledTimes(2)
+    await user.click(screen.getByRole('button', { name: 'Copy answer' }))
+    expect(await navigator.clipboard.readText()).toBe('**A finding.**')
+  })
+
+  it('keeps internal citation syntax out of a Markdown code block', async () => {
+    renderChatPanel({ messages: [{ id: 'answer-code', role: 'assistant', status: { type: 'complete', reason: 'stop' }, content: [
+      { type: 'text', text: '```text\nsource finding\n```' },
+      { type: 'data-pdf-citations', data: { citations: [{ claimEnd: 22, verified: false }] } },
+    ] }] })
+    await screen.findByText('source finding')
+    expect(screen.queryByText(/writingi\.invalid/)).not.toBeInTheDocument()
+    expect(screen.getByText('Unverified source', { exact: false })).toBeInTheDocument()
+  })
+
+  it('shows an unverified-source indication when an attempted citation has no answer location', async () => {
+    renderChatPanel({ messages: [{ id: 'empty-answer', role: 'assistant', status: { type: 'complete', reason: 'stop' }, content: [
+      { type: 'data-pdf-citations', data: { citations: [{ claimEnd: 0, verified: false }] } },
+    ] }] })
+    expect(await screen.findByText('Unverified source', { exact: false })).toBeInTheDocument()
+  })
   beforeAll(() => {
     Object.defineProperty(HTMLElement.prototype, 'scrollTo', {
       configurable: true,
@@ -451,6 +495,15 @@ describe('ChatPanel', () => {
     expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled()
 
     await user.click(screen.getByRole('button', { name: 'Add API Key' }))
+    expect(onOpenSettings).toHaveBeenCalledTimes(1)
+  })
+
+  it('offers to unlock a locked API key', async () => {
+    const user = userEvent.setup()
+    const onOpenSettings = vi.fn()
+    renderChatPanel({ missingApiKeyMessage: 'Gemini API key is locked.', apiKeyActionLabel: 'Unlock', onOpenSettings })
+
+    await user.click(screen.getByRole('button', { name: 'Unlock' }))
     expect(onOpenSettings).toHaveBeenCalledTimes(1)
   })
 
@@ -1079,6 +1132,36 @@ describe('ChatPanel', () => {
 
     expect(screen.queryByText('Reading snapshot…')).not.toBeInTheDocument()
     expect(screen.queryByText('draft.md')).not.toBeInTheDocument()
+  })
+
+  it('shows exactly one PDF card throughout a snapshot replacement', async () => {
+    const snapshot: WritingiAttachmentSnapshot = {
+      version: 1, id: 'old', label: 'paper.pdf', text: 'Original',
+      source: { kind: 'active-document', documentId: 'paper.pdf', documentKind: 'pdf' },
+    }
+    const counts: number[] = []
+    const Harness = ({ attachment }: { attachment: PendingWritingiAttachment }) => {
+      const runtime = useLocalRuntime(noOpAdapter)
+      return (
+        <AssistantRuntimeProvider runtime={runtime}>
+          <Profiler id="composer" onRender={() => {
+            counts.push(document.querySelectorAll('.chat-composer-attachments .chat-attachment-card').length)
+          }}>
+            <ChatPanel mode="thread" warning={null} staleSuggestionMessageIds={[]} composerFocusToken={0}
+              modelOptions={modelOptions} selectedModelId="gemini-2.5-flash" onSelectModel={vi.fn()}
+              onOpenOverview={vi.fn()} onFocusComposer={vi.fn()} pendingAttachments={[attachment]} />
+          </Profiler>
+        </AssistantRuntimeProvider>
+      )
+    }
+    const { rerender } = render(<Harness attachment={{ status: 'ready', snapshot }} />)
+    await screen.findByText('Original')
+    counts.length = 0
+    rerender(<Harness attachment={{ status: 'reading', id: 'new', label: snapshot.label, source: snapshot.source }} />)
+    expect(screen.getByRole('status')).toBeInTheDocument()
+    rerender(<Harness attachment={{ status: 'ready', snapshot: { ...snapshot, id: 'new', text: 'Updated' } }} />)
+    await screen.findByText('Updated')
+    expect(new Set(counts)).toEqual(new Set([1]))
   })
 
   it('keeps the snapshot loading card visible while PDF text is being extracted', () => {

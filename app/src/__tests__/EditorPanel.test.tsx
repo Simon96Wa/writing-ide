@@ -1,7 +1,8 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { AiFeaturesToggle } from '../components/AiFeaturesToggle'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { useState } from 'react'
+import { StrictMode, useState } from 'react'
 import { EditorState, NodeSelection } from '@tiptap/pm/state'
 import { Schema } from '@tiptap/pm/model'
 import {
@@ -61,7 +62,6 @@ type RenderEditorPanelOptions = {
   chatBubbleActions?: readonly BubbleAction[]
   onSendBubbleActionToChat?: (actionId: string, selection: { documentId: string; documentName: string; text: string }) => void
   onAddSelectionToChat?: (selection: { documentId: string; documentName: string; text: string }) => void
-  onToggleAiFeatures?: () => void
   isAiFeaturesEnabled?: boolean
   isAssistantAvailable?: boolean
   sendSelectionsImmediately?: boolean
@@ -86,7 +86,6 @@ const normalizeRenderOptions = (
       chatBubbleActions: [],
       onSendBubbleActionToChat: vi.fn(),
       onAddSelectionToChat: vi.fn(),
-      onToggleAiFeatures: vi.fn<() => void>(),
       isAiFeaturesEnabled: false,
       isAssistantAvailable: false,
       sendSelectionsImmediately: false,
@@ -109,7 +108,6 @@ const normalizeRenderOptions = (
     chatBubbleActions: optionsOrOnContentChange?.chatBubbleActions ?? [],
     onSendBubbleActionToChat: optionsOrOnContentChange?.onSendBubbleActionToChat ?? vi.fn(),
     onAddSelectionToChat: optionsOrOnContentChange?.onAddSelectionToChat ?? vi.fn(),
-    onToggleAiFeatures: optionsOrOnContentChange?.onToggleAiFeatures ?? vi.fn<() => void>(),
     isAiFeaturesEnabled: optionsOrOnContentChange?.isAiFeaturesEnabled ?? false,
     isAssistantAvailable: optionsOrOnContentChange?.isAssistantAvailable ?? false,
     sendSelectionsImmediately: optionsOrOnContentChange?.sendSelectionsImmediately ?? false,
@@ -135,7 +133,6 @@ const renderEditorPanel = (
     chatBubbleActions,
     onSendBubbleActionToChat,
     onAddSelectionToChat,
-    onToggleAiFeatures,
     isAiFeaturesEnabled,
     isAssistantAvailable,
     sendSelectionsImmediately,
@@ -157,8 +154,6 @@ const renderEditorPanel = (
         },
       ]}
       activeTabId="tab-1"
-      tabWarning={null}
-      pdfWarning={null}
       panelSize={panelSize}
       closeConfirmTab={null}
       onCloseTab={() => undefined}
@@ -181,7 +176,6 @@ const renderEditorPanel = (
       chatBubbleActions={chatBubbleActions}
       onSendBubbleActionToChat={onSendBubbleActionToChat}
       onAddSelectionToChat={onAddSelectionToChat}
-      onToggleAiFeatures={onToggleAiFeatures}
     />,
   )
 }
@@ -198,8 +192,6 @@ it('flashes a Markdown passage only once per source navigation request', async (
   const panel = (activeTabId: string, requestId: string) => <EditorPanel
     openTabs={tabs}
     activeTabId={activeTabId}
-    tabWarning={null}
-    pdfWarning={null}
     panelSize={50}
     onCloseTab={() => undefined}
     onSelectTab={() => undefined}
@@ -225,8 +217,6 @@ it('renders a Prompt Builder tab as a form without mounting a Document editor', 
   render(<EditorPanel
     openTabs={[{ id: 'writingi:prompt-builder', name: 'Prompt Builder', content: '', kind: 'prompt-builder', isDirty: false, isPinned: true }]}
     activeTabId="writingi:prompt-builder"
-    tabWarning={null}
-    pdfWarning={null}
     panelSize={50}
     onCloseTab={() => undefined}
     onSelectTab={() => undefined}
@@ -251,8 +241,6 @@ const renderEditorPanelWithTwoTabs = () =>
         createSecondOpenTab('A completely different note.'),
       ]}
       activeTabId="tab-1"
-      tabWarning={null}
-      pdfWarning={null}
       panelSize={50}
       closeConfirmTab={null}
       onCloseTab={() => undefined}
@@ -275,8 +263,6 @@ const renderEditorPanelWithDirtyTab = () =>
         },
       ]}
       activeTabId="tab-1"
-      tabWarning={null}
-      pdfWarning={null}
       panelSize={50}
       closeConfirmTab={null}
       onCloseTab={() => undefined}
@@ -295,8 +281,6 @@ const renderEditorPanelWithChatTarget = (content: string) =>
       <EditorPanel
         openTabs={[createOpenTab(content)]}
         activeTabId="tab-1"
-        tabWarning={null}
-        pdfWarning={null}
         panelSize={50}
         closeConfirmTab={null}
         onCloseTab={() => undefined}
@@ -318,8 +302,6 @@ const ControlledEditorPanel = ({ content }: { content: string }) => {
     <EditorPanel
       openTabs={[createOpenTab(tabContent)]}
       activeTabId="tab-1"
-      tabWarning={null}
-      pdfWarning={null}
       panelSize={50}
       closeConfirmTab={null}
       onCloseTab={() => undefined}
@@ -369,6 +351,48 @@ const setSurfaceViewport = (
   element.scrollTop = scrollTop
   element.scrollLeft = scrollLeft
 }
+
+describe('EditorPanel warnings', () => {
+  it('keeps document notices visible when the other group receives focus', () => {
+    const panel = (id: string) => <EditorPanel
+      openTabs={[createOpenTab('Text')]} activeTabId={id} chatView={<div>Chat view</div>}
+      tabWarnings={{ 'tab-1': 'Save failed' }} readOnlyNotice="Read only" panelSize={50}
+      onCloseTab={() => undefined} onSelectTab={() => undefined} onContentChange={() => undefined} />
+    const view = render(panel('tab-1'))
+    const warning = screen.getByText('Save failed')
+    const notice = screen.getByText('Read only')
+    view.rerender(panel(chatTab.id))
+    expect(warning).toBeVisible()
+    expect(notice).toBeVisible()
+    expect(screen.getByText('Chat view')).toBeVisible()
+  })
+
+  it('keeps warnings below the toolbar until dismissed by button', () => {
+    vi.useFakeTimers()
+    const Panel = () => {
+      const [warning, setWarning] = useState<string | null>('Could not open the selected file.')
+      return <>
+        <button onClick={() => setWarning('Could not save the file.')}>Show another warning</button>
+        <EditorPanel openTabs={[createOpenTab('Text')]} activeTabId="tab-1" tabWarnings={warning ? { 'tab-1': warning } : {}}
+          onDismissTabWarning={() => setWarning(null)} panelSize={50}
+          onCloseTab={() => undefined} onSelectTab={() => undefined} onContentChange={() => undefined} />
+      </>
+    }
+    const view = render(<Panel />)
+    const toolbar = screen.getByRole('toolbar', { name: 'Editor formatting toolbar' })
+    const warning = screen.getByText('Could not open the selected file.')
+    expect(toolbar.compareDocumentPosition(warning) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss warning' }))
+    expect(screen.queryByText('Could not open the selected file.')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Show another warning' }))
+    act(() => vi.advanceTimersByTime(10000))
+    expect(screen.getByText('Could not save the file.')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss warning' }))
+    expect(screen.queryByText('Could not save the file.')).not.toBeInTheDocument()
+    view.unmount()
+    vi.useRealTimers()
+  })
+})
 
 describe('EditorPanel document statistics', () => {
   it('does not emit a content change while initializing loaded Markdown', async () => {
@@ -594,8 +618,6 @@ describe('EditorPanel chapter navigation', () => {
     const tabs = [createOpenTab('# Draft chapter'), createSecondOpenTab('# Notes chapter')]
     const props = {
       openTabs: tabs,
-      tabWarning: null,
-      pdfWarning: null,
       panelSize: 50,
       closeConfirmTab: null,
       onCloseTab: () => undefined,
@@ -663,6 +685,46 @@ const selectEditorText = (textbox: HTMLElement, text: string) => {
 describe('EditorPanel AI Bubble Menu', () => {
   afterEach(() => {
     cleanup()
+    suggestionStore.reset()
+  })
+
+  it('shows the menu for an existing selection when AI features are enabled', async () => {
+    const tabs = [createOpenTab('Selected words.')]
+    const onAddSelectionToChat = vi.fn()
+    const Panel = () => {
+      const [enabled, setEnabled] = useState(false)
+      return <>
+        <AiFeaturesToggle isEnabled={enabled} onToggle={() => setEnabled(!enabled)} />
+        <EditorPanel
+          openTabs={tabs}
+          activeTabId="tab-1"
+          panelSize={50}
+          onCloseTab={() => undefined}
+          onSelectTab={() => undefined}
+          onContentChange={() => undefined}
+          isAiFeaturesEnabled={enabled}
+          isAssistantAvailable
+          onAddSelectionToChat={onAddSelectionToChat}
+        />
+      </>
+    }
+    render(<StrictMode><Panel /></StrictMode>)
+    const textbox = await screen.findByRole('textbox', { name: /editor for draft\.md/i })
+    selectEditorText(textbox, 'Selected words.')
+    fireEvent(document, new Event('selectionchange'))
+    expect(screen.queryByRole('button', { name: 'Add to chat' })).not.toBeInTheDocument()
+
+    const user = userEvent.setup()
+    const toggle = screen.getByRole('switch', { name: 'AI Features' })
+    await user.click(toggle)
+    expect(await screen.findByRole('button', { name: 'Add to chat' })).toBeInTheDocument()
+    await act(async () => { await new Promise(resolve => requestAnimationFrame(resolve)) })
+    expect(screen.getByRole('button', { name: 'Add to chat' })).toBeVisible()
+    await user.click(toggle)
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Add to chat' })).not.toBeInTheDocument())
+    await user.click(toggle)
+    await user.click(await screen.findByRole('button', { name: 'Add to chat' }))
+    expect(onAddSelectionToChat).toHaveBeenCalledWith(expect.objectContaining({ text: 'Selected words.' }))
   })
 
   it('does not open for a horizontal rule selected for deletion', () => {
@@ -755,6 +817,28 @@ describe('EditorPanel AI Bubble Menu', () => {
     expect(onRunAiBubbleCommand).not.toHaveBeenCalled()
     expect(textbox).toHaveTextContent('Wrong')
     expect(window.getSelection()?.toString()).toBe('Wrong')
+  })
+
+  it('shows corrections returned while the Ctrl+A rewrite range is still locked', async () => {
+    const user = userEvent.setup()
+    const { container } = renderEditorPanel('First typo.\n\nSecond error.', {
+      isAiFeaturesEnabled: true,
+      isAssistantAvailable: true,
+      onRunAiBubbleCommand: async (_, selection) => {
+        await Promise.resolve()
+        suggestionStore.addSuggestions([
+          { textBefore: 'First ', textToReplace: 'typo', textAfter: '.', textReplacement: 'word', reason: 'Edit' },
+          { textBefore: 'Second ', textToReplace: 'error', textAfter: '.', textReplacement: 'word', reason: 'Edit' },
+        ], { documentId: selection.documentId, documentName: selection.documentName })
+      },
+    })
+    const editor = await screen.findByRole('textbox', { name: /editor for draft\.md/i })
+    editor.focus()
+    await user.keyboard('{Control>}a{/Control}')
+    await user.click(await screen.findByRole('button', { name: 'Correct' }))
+    await waitForSuggestionCount(container, 2)
+    await user.click(screen.getByRole('button', { name: /accept all suggestions/i }))
+    expect(editor).toHaveTextContent('First word.Second word.')
   })
 
   it('shows the Bubble Menu for Ctrl+A and preserves paragraph breaks in both selection actions', async () => {
@@ -872,18 +956,6 @@ describe('EditorPanel AI Bubble Menu', () => {
     selectEditorText(textbox, 'Selected words.')
     fireEvent(document, new Event('selectionchange'))
     expect(await screen.findByRole('button', { name: 'Send to chat' })).toBeEnabled()
-  })
-
-  it('routes the toolbar AI Features toggle through its persisted-state callback', async () => {
-    const user = userEvent.setup()
-    const onToggleAiFeatures = vi.fn()
-    renderEditorPanel('Correct this sentence.', { onToggleAiFeatures })
-
-    const toggle = await screen.findByRole('switch', { name: 'AI Features' })
-    expect(toggle).toHaveAttribute('aria-checked', 'false')
-    await user.click(toggle)
-
-    expect(onToggleAiFeatures).toHaveBeenCalledOnce()
   })
 
   it('disables Correct when the assistant is unavailable', async () => {
@@ -1110,8 +1182,6 @@ describe('EditorPanel AI Bubble Menu', () => {
     const user = userEvent.setup()
     let requestSignal: AbortSignal | undefined
     const panelProps = {
-      tabWarning: null,
-      pdfWarning: null,
       panelSize: 50,
       closeConfirmTab: null,
       onCloseTab: () => undefined,
@@ -1123,7 +1193,6 @@ describe('EditorPanel AI Bubble Menu', () => {
       onContentChange: () => undefined,
       isAiFeaturesEnabled: true,
       isAssistantAvailable: true,
-      onToggleAiFeatures: () => undefined,
       onRunAiBubbleCommand: (_command: AiBubbleMenuCommand, _selection: BubbleRewriteSelection, signal: AbortSignal) => {
         requestSignal = signal
         return new Promise<void>(() => undefined)
@@ -1315,7 +1384,7 @@ describe('EditorPanel suggestion review actions', () => {
     suggestionStore.reset()
   })
 
-  it('selects a suggestion by click, focuses its detail card, and accepts it', async () => {
+  it('previews a suggestion and focuses its detail card on card click', async () => {
     const onContentChange = vi.fn()
     const user = userEvent.setup()
     const { container } = renderEditorPanel('The quick brown fox jumps.', onContentChange)
@@ -1338,6 +1407,9 @@ describe('EditorPanel suggestion review actions', () => {
     await user.click(suggestion as HTMLElement)
 
     const hoverUi = await screen.findByRole('dialog', { name: /suggestion details/i })
+    expect(within(hoverUi).queryByRole('group', { name: 'Suggestion navigation' })).not.toBeInTheDocument()
+    expect(hoverUi).not.toHaveFocus()
+    await user.click(hoverUi)
     expect(hoverUi).toHaveFocus()
     expect(within(hoverUi).getByText(/tighter wording/i)).toBeInTheDocument()
     expect(within(hoverUi).getByText(/ralph/i)).toBeInTheDocument()
@@ -1352,6 +1424,20 @@ describe('EditorPanel suggestion review actions', () => {
       expect(suggestionStore.getState().suggestions).toHaveLength(0)
     })
     expect(onContentChange).toHaveBeenCalledWith('tab-1', 'The swift brown fox jumps.')
+  })
+
+  it('keeps a partial-block table proposal open without changing saved Markdown', async () => {
+    const onContentChange = vi.fn()
+    const { container } = renderEditorPanel('The quick brown fox jumps.', onContentChange)
+    suggestionStore.addSuggestions([{
+      textBefore: 'The ', textToReplace: 'quick', textAfter: ' brown',
+      textReplacement: '| A | B |\n| --- | --- |\n| a | b |', reason: 'Unsupported range',
+    }])
+    await waitForSuggestionCount(container, 1)
+    await userEvent.setup().click(screen.getByRole('button', { name: /accept all suggestions/i }))
+    expect(suggestionStore.getState().warning).toContain('whole paragraphs')
+    expect(container.querySelector('.suggestion-delete')).toHaveTextContent('quick')
+    expect(onContentChange).not.toHaveBeenCalled()
   })
 
   it('accepts task-list Markdown suggestions into editable checklists', async () => {
@@ -1401,7 +1487,7 @@ describe('EditorPanel suggestion review actions', () => {
     })
   })
 
-  it('does not activate a suggestion when it is only hovered', async () => {
+  it('previews a suggestion on hover and dismisses it on leaving', async () => {
     const { container } = renderEditorPanel('The quick brown fox jumps.')
     suggestionStore.addSuggestions([{
       textBefore: 'The ', textToReplace: 'quick', textAfter: ' brown', textReplacement: 'swift', reason: 'Tighter wording', author: 'Ralph',
@@ -1410,11 +1496,12 @@ describe('EditorPanel suggestion review actions', () => {
     await waitForSuggestionCount(container, 1)
     fireEvent.mouseOver(container.querySelector('.suggestion-delete') as HTMLElement)
 
-    expect(screen.queryByRole('dialog', { name: /suggestion details/i })).toBeNull()
-    expect(container.querySelector('.suggestion-delete')).toHaveAttribute('data-suggestion-active', 'false')
+    expect(await screen.findByRole('dialog', { name: /suggestion details/i })).not.toHaveFocus()
+    fireEvent.mouseOut(container.querySelector('.suggestion-delete') as HTMLElement)
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: /suggestion details/i })).toBeNull())
   })
 
-  it('selects a suggestion from its replacement field and transfers review focus to the card', async () => {
+  it('keeps focus in the editor while editing the original after previewing the replacement', async () => {
     const user = userEvent.setup()
     const { container } = renderEditorPanel('The quick brown fox jumps.')
     suggestionStore.addSuggestions([{
@@ -1422,11 +1509,16 @@ describe('EditorPanel suggestion review actions', () => {
     }])
 
     await waitForSuggestionCount(container, 1)
-    await user.click(container.querySelector('.suggestion-insert') as HTMLTextAreaElement)
+    await user.click(container.querySelector('.suggestion-insert') as HTMLElement)
 
     const card = await screen.findByRole('dialog', { name: /suggestion details/i })
-    expect(card).toHaveFocus()
-    expect(container.querySelector('.suggestion-delete')).toHaveAttribute('data-suggestion-active', 'true')
+    expect(card).not.toHaveFocus()
+    const editor = screen.getByRole('textbox', { name: /editor for draft\.md/i })
+    await user.click(container.querySelector('.suggestion-delete') as HTMLElement)
+    selectEditorText(editor, 'quick')
+    await user.keyboard('rare')
+    expect(editor).toHaveFocus()
+    expect(container.querySelector('.suggestion-delete')).toHaveTextContent('rare')
   })
 
   it('reviews suggestions in live document order with Shift and arrow keys', async () => {
@@ -1442,6 +1534,9 @@ describe('EditorPanel suggestion review actions', () => {
     await user.click(container.querySelectorAll('.suggestion-delete')[1] as HTMLElement)
     const card = await screen.findByRole('dialog', { name: /suggestion details/i })
 
+    await user.click(card)
+    await user.hover(container.querySelectorAll('.suggestion-delete')[2])
+    expect(within(card).getByText(/second/i)).toBeInTheDocument()
     await user.keyboard('{Shift>}{ArrowLeft}{/Shift}')
     expect(within(card).getByText(/first/i)).toBeInTheDocument()
     await user.keyboard('{Shift>}{ArrowUp}{/Shift}')
@@ -1501,6 +1596,7 @@ describe('EditorPanel suggestion review actions', () => {
 
     await waitForSuggestionCount(container, 3)
     await user.click(container.querySelectorAll('.suggestion-delete')[0] as HTMLElement)
+    await user.click(await screen.findByRole('dialog', { name: /suggestion details/i }))
     await user.keyboard('a')
     const card = await screen.findByRole('dialog', { name: /suggestion details/i })
     expect(within(card).getByText(/second/i)).toBeInTheDocument()
@@ -1522,13 +1618,15 @@ describe('EditorPanel suggestion review actions', () => {
 
     await waitForSuggestionCount(container, 1)
     await user.click(container.querySelector('.suggestion-delete') as HTMLElement)
-    const replacement = container.querySelector('.suggestion-insert') as HTMLTextAreaElement
+    await user.click(await screen.findByRole('dialog', { name: /suggestion details/i }))
+    const replacement = container.querySelector('.suggestion-insert') as HTMLElement
     await user.click(replacement)
-    await user.keyboard('ar')
+    const textbox = screen.getByRole('textbox', { name: /editor for draft\.md/i })
+    selectEditorText(textbox, 'swift')
+    await user.keyboard('swiftar')
 
-    expect(replacement).toHaveFocus()
-    expect(replacement).toHaveValue('swiftar')
-    expect(screen.queryByRole('dialog', { name: /suggestion details/i })).toBeNull()
+    expect(textbox).toHaveFocus()
+    expect(container.querySelector('.suggestion-insert')).toHaveTextContent('swiftar')
     expect(suggestionStore.getState().suggestions).toHaveLength(1)
   })
 
@@ -1831,6 +1929,24 @@ describe('EditorPanel suggestion review actions', () => {
     })
   })
 
+  it('keeps insertion and deletion reviews independent through a bulk edit and undo', async () => {
+    const user = userEvent.setup()
+    const emitted = vi.fn()
+    const { container } = renderEditorPanel('The quick brown fox jumps.', emitted)
+    suggestionStore.addSuggestions([
+      { textBefore: 'The ', textToReplace: '', textAfter: 'quick brown', textReplacement: 'very ', reason: 'Emphasis' },
+      { textBefore: 'quick ', textToReplace: 'brown ', textAfter: 'fox', textReplacement: '', reason: 'Shorten' },
+    ])
+    await waitFor(() => expect(container.querySelector('.suggestion-insert')).toHaveTextContent('very'))
+    expect(container.querySelector('.suggestion-delete')).toHaveTextContent('brown')
+    expect(emitted).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: /accept all suggestions/i }))
+    expect(emitted).toHaveBeenLastCalledWith('tab-1', 'The very quick fox jumps.')
+    await user.click(screen.getByRole('button', { name: /^undo/i }))
+    expect(emitted).toHaveBeenLastCalledWith('tab-1', 'The quick brown fox jumps.')
+    expect(suggestionStore.getState().suggestions).toHaveLength(0)
+  })
+
   it('accepts all open suggestions from the toolbar actions', async () => {
     const user = userEvent.setup()
     const { container } = renderEditorPanel('The quick brown fox jumps.')
@@ -1868,6 +1984,10 @@ describe('EditorPanel suggestion review actions', () => {
     })
     expect(container.querySelector('.suggestion-delete')).toBeNull()
     expect(suggestionStore.getState().suggestions).toHaveLength(0)
+    await user.click(screen.getByRole('button', { name: /^undo/i }))
+    expect(screen.getByRole('textbox', { name: /editor for draft\.md/i })).toHaveTextContent(
+      'The quick brown fox jumps.',
+    )
   })
 
   it('parses Markdown list and inline formatting when accepting a suggestion', async () => {
@@ -1973,8 +2093,6 @@ describe('EditorPanel suggestion review actions', () => {
       <EditorPanel
         openTabs={[createOpenTab('The quick brown fox jumps.')]}
         activeTabId="tab-1"
-        tabWarning={null}
-        pdfWarning={null}
         panelSize={50}
         closeConfirmTab={null}
         onCloseTab={() => undefined}
@@ -2014,8 +2132,6 @@ describe('EditorPanel suggestion review actions', () => {
       <EditorPanel
         openTabs={[createOpenTab('The quick brown fox jumps.')]}
         activeTabId="tab-1"
-        tabWarning={null}
-        pdfWarning={null}
         panelSize={42}
         closeConfirmTab={null}
         onCloseTab={() => undefined}
@@ -2135,7 +2251,7 @@ describe('EditorPanel suggestion review actions', () => {
     await user.keyboard('er')
 
     await waitFor(() => {
-      expect(editorTextbox).toHaveTextContent('The quicker brown fox jumps.')
+      expect(container.querySelector('.suggestion-delete')).toHaveTextContent('quicker')
     })
 
     expect(suggestionStore.getState().suggestions).toHaveLength(1)
@@ -2156,8 +2272,6 @@ describe('EditorPanel suggestion review actions', () => {
       <EditorPanel
         openTabs={openTabs}
         activeTabId="tab-1"
-        tabWarning={null}
-        pdfWarning={null}
         panelSize={50}
         closeConfirmTab={null}
         onCloseTab={() => undefined}
@@ -2195,8 +2309,6 @@ describe('EditorPanel suggestion review actions', () => {
       <EditorPanel
         openTabs={openTabs}
         activeTabId="tab-2"
-        tabWarning={null}
-        pdfWarning={null}
         panelSize={50}
         closeConfirmTab={null}
         onCloseTab={() => undefined}
@@ -2226,8 +2338,6 @@ describe('EditorPanel suggestion review actions', () => {
       <EditorPanel
         openTabs={openTabs}
         activeTabId="tab-1"
-        tabWarning={null}
-        pdfWarning={null}
         panelSize={50}
         closeConfirmTab={null}
         onCloseTab={() => undefined}
@@ -2254,8 +2364,6 @@ describe('EditorPanel suggestion review actions', () => {
       <EditorPanel
         openTabs={openTabs}
         activeTabId="tab-1"
-        tabWarning={null}
-        pdfWarning={null}
         panelSize={50}
         closeConfirmTab={null}
         onCloseTab={() => undefined}
@@ -2289,8 +2397,6 @@ describe('EditorPanel suggestion review actions', () => {
       <EditorPanel
         openTabs={openTabs}
         activeTabId="tab-2"
-        tabWarning={null}
-        pdfWarning={null}
         panelSize={50}
         closeConfirmTab={null}
         onCloseTab={() => undefined}
@@ -2351,8 +2457,6 @@ describe('EditorPanel suggestion review actions', () => {
       <EditorPanel
         openTabs={[createOpenTab('The quick brown fox jumps.')]}
         activeTabId="tab-1"
-        tabWarning={null}
-        pdfWarning={null}
         panelSize={50}
         closeConfirmTab={null}
         onCloseTab={() => undefined}
@@ -2382,8 +2486,6 @@ describe('EditorPanel suggestion review actions', () => {
       <EditorPanel
         openTabs={[createOpenTab('The nimble brown fox jumps.')]}
         activeTabId="tab-1"
-        tabWarning={null}
-        pdfWarning={null}
         panelSize={50}
         closeConfirmTab={null}
         onCloseTab={() => undefined}
@@ -2423,15 +2525,12 @@ describe('EditorPanel suggestion review actions', () => {
     ])
 
     await waitForSuggestionCount(container, 1)
-    const insertNode = container.querySelector('.suggestion-insert')
-    expect(insertNode).not.toBeNull()
-
-    await user.click(insertNode as HTMLElement)
-    await user.clear(insertNode as HTMLElement)
+    const textbox = screen.getByRole('textbox', { name: /editor for draft\.md/i })
+    expect(textbox).toHaveTextContent('The quickswift brown fox jumps.')
+    selectEditorText(textbox, 'swift')
     await user.keyboard('much swifter')
-
-    expect(document.activeElement).toBe(container.querySelector('.suggestion-insert'))
-    expect((container.querySelector('.suggestion-insert') as HTMLTextAreaElement).value).toBe('much swifter')
+    expect(container.querySelector('.suggestion-insert')).toHaveTextContent('much swifter')
+    expect(onContentChange).not.toHaveBeenCalled()
     expect(container.querySelectorAll('.suggestion-delete')).toHaveLength(1)
 
     await user.click(container.querySelector('.suggestion-delete') as HTMLElement)
@@ -2447,6 +2546,12 @@ describe('EditorPanel suggestion review actions', () => {
       expect(suggestionStore.getState().suggestions).toHaveLength(0)
     })
     expect(onContentChange).toHaveBeenCalledWith('tab-1', 'The much swifter brown fox jumps.')
+    await user.click(screen.getByRole('button', { name: /^undo/i }))
+    expect(textbox).toHaveTextContent('The quick brown fox jumps.')
+    expect(onContentChange).toHaveBeenLastCalledWith('tab-1', 'The quick brown fox jumps.')
+    await user.click(screen.getByRole('button', { name: /^redo/i }))
+    expect(textbox).toHaveTextContent('The much swifter brown fox jumps.')
+    expect(suggestionStore.getState().suggestions).toHaveLength(0)
   })
 
   it('preserves multiline edited suggestion text when accepting', async () => {
@@ -2466,16 +2571,10 @@ describe('EditorPanel suggestion review actions', () => {
     ])
 
     await waitForSuggestionCount(container, 1)
-    const insertNode = container.querySelector('.suggestion-insert')
-    expect(insertNode).toBeInstanceOf(HTMLTextAreaElement)
-
-    await user.click(insertNode as HTMLElement)
-    await user.clear(insertNode as HTMLElement)
+    const textbox = screen.getByRole('textbox', { name: /editor for draft\.md/i })
+    selectEditorText(textbox, 'swift')
     await user.keyboard('much swifter{Shift>}{Enter}{/Shift}across lines')
-
-    expect((container.querySelector('.suggestion-insert') as HTMLTextAreaElement).value).toBe(
-      'much swifter\nacross lines',
-    )
+    expect(onContentChange).not.toHaveBeenCalled()
 
     await user.click(screen.getByRole('button', { name: /accept all suggestions/i }))
 
@@ -2518,10 +2617,9 @@ describe('EditorPanel suggestion review actions', () => {
     await user.keyboard('er')
 
     await waitFor(() => {
-      expect(editorTextbox).toHaveTextContent(
-        'The quicker brown fox jumps.',
-      )
+      expect(container.querySelector('.suggestion-delete')).toHaveTextContent('quicker')
     })
+    expect(onContentChange).toHaveBeenLastCalledWith('tab-1', 'The quicker brown fox jumps.')
     expect(container.querySelectorAll('.suggestion-delete')).toHaveLength(1)
 
     fireEvent.click(container.querySelector('.suggestion-delete') as HTMLElement)
@@ -2568,7 +2666,7 @@ describe('EditorPanel suggestion review actions', () => {
     await user.keyboard('er')
 
     await waitFor(() => {
-      expect(editorTextbox).toHaveTextContent('The quicker brown fox jumps.')
+      expect(container.querySelector('.suggestion-delete')).toHaveTextContent('quicker')
     })
 
     await user.click(screen.getByRole('button', { name: /accept all suggestions/i }))
@@ -2614,7 +2712,7 @@ describe('EditorPanel suggestion review actions', () => {
     await user.keyboard('er')
 
     await waitFor(() => {
-      expect(editorTextbox).toHaveTextContent('The quicker brown fox jumps.')
+      expect(container.querySelector('.suggestion-delete')).toHaveTextContent('quicker')
     })
     expect(suggestionStore.getState().suggestions).toHaveLength(1)
     expect(container.querySelectorAll('.suggestion-delete')).toHaveLength(1)
@@ -2668,8 +2766,6 @@ describe('EditorPanel toolbar', () => {
         createOpenTab('- Bullet item'),
         createSecondOpenTab('- [ ] Task item'),
       ],
-      tabWarning: null,
-      pdfWarning: null,
       panelSize: 50,
       closeConfirmTab: null,
       onCloseTab: () => undefined,
@@ -3183,8 +3279,6 @@ describe('EditorPanel toolbar', () => {
       <EditorPanel
         openTabs={[createOpenTab('Plain text')]}
         activeTabId="tab-1"
-        tabWarning={null}
-        pdfWarning={null}
         panelSize={50}
         closeConfirmTab={null}
         onCloseTab={() => undefined}
@@ -3201,8 +3295,6 @@ describe('EditorPanel toolbar', () => {
       <EditorPanel
         openTabs={[createOpenTab('# Heading\n\n- Bullet item')]}
         activeTabId="tab-1"
-        tabWarning={null}
-        pdfWarning={null}
         panelSize={50}
         closeConfirmTab={null}
         onCloseTab={() => undefined}
@@ -3239,8 +3331,6 @@ describe('EditorPanel toolbar', () => {
       <EditorPanel
         openTabs={[createOpenTab('Plain text')]}
         activeTabId="tab-1"
-        tabWarning={null}
-        pdfWarning={null}
         panelSize={50}
         closeConfirmTab={null}
         onCloseTab={() => undefined}
@@ -3257,8 +3347,6 @@ describe('EditorPanel toolbar', () => {
       <EditorPanel
         openTabs={[createOpenTab('- First item\n  - Nested child')]}
         activeTabId="tab-1"
-        tabWarning={null}
-        pdfWarning={null}
         panelSize={50}
         closeConfirmTab={null}
         onCloseTab={() => undefined}
@@ -3360,8 +3448,6 @@ describe('EditorPanel tab state', () => {
       <EditorPanel
         openTabs={[{ ...createOpenTab('Draft'), name: longName }]}
         activeTabId="tab-1"
-        tabWarning={null}
-        pdfWarning={null}
         panelSize={50}
         closeConfirmTab={null}
         onCloseTab={() => undefined}
@@ -3390,8 +3476,6 @@ describe('EditorPanel tab state', () => {
           },
         ]}
         activeTabId="tab-2"
-        tabWarning={null}
-        pdfWarning={null}
         panelSize={50}
         closeConfirmTab={null}
         onCloseTab={() => undefined}
@@ -3423,8 +3507,6 @@ describe('EditorPanel tab state', () => {
       <EditorPanel
         openTabs={[createOpenTab('Pinned draft'), { ...createSecondOpenTab('Preview note'), isPinned: false }]}
         activeTabId="tab-2"
-        tabWarning={null}
-        pdfWarning={null}
         panelSize={50}
         closeConfirmTab={null}
         onCloseTab={() => undefined}
@@ -3451,8 +3533,6 @@ describe('EditorPanel tab state', () => {
         openTabs={tabs}
         activeTabId={chatOpen ? chatTab.id : 'tab-2'}
         chatView={chatOpen ? <div>Chat view</div> : null}
-        tabWarning={null}
-        pdfWarning={null}
         panelSize={50}
         onCloseTab={() => undefined}
         onSelectTab={() => undefined}
@@ -3466,12 +3546,12 @@ describe('EditorPanel tab state', () => {
     rerender(renderPanel(true))
 
     expect(screen.getByRole('toolbar', { name: 'Editor formatting toolbar' })).toBe(toolbar)
-    expect(toolbar.closest('.editor-view-slot')).toHaveStyle({ width: 'calc(50% - 2.5px)' })
+    expect(toolbar.closest('.editor-view-slot')).toHaveStyle({ width: 'calc((100% - var(--panel-handle-width)) * 0.5)' })
     expect(screen.getByRole('tablist', { name: 'Right group tabs' })).toHaveTextContent('Chat')
 
     rerender(renderPanel(false))
     expect(screen.getByRole('toolbar', { name: 'Editor formatting toolbar' })).toBe(toolbar)
-    expect(toolbar.closest('.editor-view-slot')).not.toHaveStyle({ width: 'calc(50% - 2.5px)' })
+    expect(toolbar.closest('.editor-view-slot')).not.toHaveStyle({ width: 'calc((100% - var(--panel-handle-width)) * 0.5)' })
   })
 
   it('reorders tabs by dragging and restores their order offline', () => {
@@ -3479,7 +3559,7 @@ describe('EditorPanel tab state', () => {
     const fetch = vi.spyOn(globalThis, 'fetch')
     const panel = <EditorPanel
       openTabs={[createOpenTab('First document'), createSecondOpenTab('Second document')]}
-      activeTabId="tab-1" tabWarning={null} pdfWarning={null} panelSize={50} persistSplitLayout
+      activeTabId="tab-1" panelSize={50} persistSplitLayout
       onCloseTab={() => undefined} onSelectTab={() => undefined} onContentChange={() => undefined} />
     const view = render(panel)
     const strip = screen.getByRole('tablist', { name: 'Open tabs' })
@@ -3504,7 +3584,7 @@ describe('EditorPanel tab state', () => {
   it('drops a document at a specific position in the Chat group', () => {
     const panel = <EditorPanel
       openTabs={[createOpenTab('First document'), createSecondOpenTab('Second document')]}
-      activeTabId="tab-1" chatView={<div>Chat view</div>} tabWarning={null} pdfWarning={null} panelSize={50} persistSplitLayout
+      activeTabId="tab-1" chatView={<div>Chat view</div>} panelSize={50} persistSplitLayout
       onCloseTab={() => undefined} onSelectTab={() => undefined} onContentChange={() => undefined} />
     const view = render(panel)
     fireEvent.dragStart(screen.getByRole('tab', { name: 'notes.md' }), { dataTransfer: {} })
@@ -3521,7 +3601,7 @@ describe('EditorPanel tab state', () => {
     const user = userEvent.setup()
     render(<EditorPanel
       openTabs={[createOpenTab('First document'), createSecondOpenTab('Second document')]}
-      activeTabId="tab-1" tabWarning={null} pdfWarning={null} panelSize={50}
+      activeTabId="tab-1" panelSize={50}
       onCloseTab={() => undefined} onSelectTab={() => undefined} onContentChange={() => undefined} />)
     fireEvent.keyDown(screen.getByRole('tab', { name: 'notes.md' }), { key: 'F10', shiftKey: true })
     await user.click(screen.getByRole('menuitem', { name: 'Move left' }))
@@ -3538,8 +3618,6 @@ describe('EditorPanel tab state', () => {
       <EditorPanel
         openTabs={[createOpenTab('First document'), createSecondOpenTab('Second document')]}
         activeTabId="tab-1"
-        tabWarning={null}
-        pdfWarning={null}
         panelSize={50}
         onCloseTab={() => undefined}
         onSelectTab={() => undefined}
@@ -3570,8 +3648,6 @@ describe('EditorPanel tab state', () => {
       <EditorPanel
         openTabs={[createOpenTab('First document'), createSecondOpenTab('Second document')]}
         activeTabId="tab-1"
-        tabWarning={null}
-        pdfWarning={null}
         panelSize={50}
         persistSplitLayout
         onCloseTab={() => undefined}
@@ -3614,7 +3690,7 @@ describe('EditorPanel tab state', () => {
     const realTabs = [createOpenTab('First document'), createSecondOpenTab('Second document')]
     const sampleTabs = [{ ...createOpenTab('Sample document'), id: 'sample-document' }]
     const panel = (tabs: OpenTab[], real: boolean) => <EditorPanel
-      openTabs={tabs} activeTabId={tabs[0]?.id ?? null} tabWarning={null} pdfWarning={null} panelSize={50}
+      openTabs={tabs} activeTabId={tabs[0]?.id ?? null} panelSize={50}
       persistSplitLayout={real} onCloseTab={() => undefined} onSelectTab={() => undefined} onContentChange={() => undefined} />
     const view = render(panel(realTabs, true))
     fireEvent.contextMenu(screen.getByRole('tab', { name: 'notes.md' }))
@@ -3634,7 +3710,7 @@ describe('EditorPanel tab state', () => {
     }))
     const tabs = [{ ...createOpenTab('First document'), id: 'new-left' }, { ...createSecondOpenTab('Second document'), id: 'new-right' }]
     const panel = (pending: boolean, ids?: Record<string, string>) => <EditorPanel
-      openTabs={pending ? [] : tabs} activeTabId={pending ? null : 'new-left'} tabWarning={null} pdfWarning={null} panelSize={50}
+      openTabs={pending ? [] : tabs} activeTabId={pending ? null : 'new-left'} panelSize={50}
       persistSplitLayout isInitialWorkspaceRestorePending={pending} restoredDocumentIds={ids}
       onCloseTab={() => undefined} onSelectTab={() => undefined} onContentChange={() => undefined} />
     const view = render(panel(true))
@@ -3651,7 +3727,7 @@ describe('EditorPanel tab state', () => {
     }))
     const tabs = [{ ...createOpenTab('First document'), id: 'new-first' }, { ...createSecondOpenTab('Second document'), id: 'new-second' }]
     const panel = (pending: boolean) => <EditorPanel
-      openTabs={pending ? [] : tabs} activeTabId={pending ? null : 'new-first'} tabWarning={null} pdfWarning={null} panelSize={50}
+      openTabs={pending ? [] : tabs} activeTabId={pending ? null : 'new-first'} panelSize={50}
       persistSplitLayout isInitialWorkspaceRestorePending={pending}
       restoredDocumentIds={pending ? undefined : { 'old-first': 'new-first', 'old-second': 'new-second' }}
       onCloseTab={() => undefined} onSelectTab={() => undefined} onContentChange={() => undefined} />
@@ -3665,7 +3741,7 @@ describe('EditorPanel tab state', () => {
     const first = createOpenTab('First document')
     const second = createSecondOpenTab('Second document')
     const renderPanel = (tabs: OpenTab[]) => (
-      <EditorPanel openTabs={tabs} activeTabId="tab-1" tabWarning={null} pdfWarning={null} panelSize={50}
+      <EditorPanel openTabs={tabs} activeTabId="tab-1" panelSize={50}
         onCloseTab={() => undefined} onSelectTab={() => undefined} onContentChange={() => undefined} />
     )
     const view = render(renderPanel([first, second]))
@@ -3682,7 +3758,7 @@ describe('EditorPanel tab state', () => {
     function Workspace() {
       const [tabs, setTabs] = useState([createOpenTab('First document'), createSecondOpenTab('Second document')])
       const [active, setActive] = useState('tab-1')
-      return <EditorPanel openTabs={tabs} activeTabId={active} tabWarning={null} pdfWarning={null} panelSize={50}
+      return <EditorPanel openTabs={tabs} activeTabId={active} panelSize={50}
         onCloseTab={(id) => { setTabs((current) => current.filter((tab) => tab.id !== id)); setActive('tab-1') }}
         onSelectTab={setActive} onContentChange={() => undefined} />
     }
@@ -3700,7 +3776,7 @@ describe('EditorPanel tab state', () => {
     function Workspace() {
       const [tabs, setTabs] = useState([createOpenTab('First document'), createSecondOpenTab('Second document')])
       const [active, setActive] = useState('tab-1')
-      return <EditorPanel openTabs={tabs} activeTabId={active} tabWarning={null} pdfWarning={null} panelSize={50}
+      return <EditorPanel openTabs={tabs} activeTabId={active} panelSize={50}
         onCloseTab={() => undefined} onSelectTab={(id) => { onSelect(id); setActive(id) }}
         onContentChange={(id, content) => setTabs((current) => current.map((tab) => tab.id === id ? { ...tab, content, isDirty: true } : tab))} />
     }
@@ -3727,8 +3803,6 @@ describe('EditorPanel tab state', () => {
           createSecondOpenTab('Preview note'),
         ]}
         activeTabId="tab-1"
-        tabWarning={null}
-        pdfWarning={null}
         panelSize={50}
         closeConfirmState={null}
         onCloseTab={() => undefined}
@@ -3768,8 +3842,6 @@ describe('EditorPanel tab state', () => {
       <EditorPanel
         openTabs={[createOpenTab('Pinned draft'), createSecondOpenTab('Preview note')]}
         activeTabId="tab-1"
-        tabWarning={null}
-        pdfWarning={null}
         panelSize={50}
         closeConfirmState={null}
         onCloseTab={() => undefined}
@@ -3812,8 +3884,6 @@ describe('EditorPanel tab state', () => {
           createSecondOpenTab('Preview note'),
         ]}
         activeTabId="tab-1"
-        tabWarning={null}
-        pdfWarning={null}
         panelSize={50}
         closeConfirmState={null}
         onCloseTab={onCloseTab}
@@ -3849,8 +3919,6 @@ describe('EditorPanel tab state', () => {
       <EditorPanel
         openTabs={[createOpenTab('Pinned draft'), tab]}
         activeTabId="tab-1"
-        tabWarning={null}
-        pdfWarning={null}
         panelSize={50}
         onCloseTab={() => undefined}
         onSelectTab={() => undefined}
@@ -3885,8 +3953,6 @@ describe('EditorPanel tab state', () => {
           },
         ]}
         activeTabId="tab-2"
-        tabWarning={null}
-        pdfWarning={null}
         panelSize={50}
         closeConfirmState={{
           action: 'close-others',
@@ -4137,8 +4203,6 @@ describe('EditorPanel tab state', () => {
         openTabs={[createOpenTab('Restored later')]}
         activeTabId="tab-1"
         isInitialWorkspaceRestorePending
-        tabWarning={null}
-        pdfWarning={null}
         panelSize={50}
         onCloseTab={() => undefined}
         onSelectTab={() => undefined}

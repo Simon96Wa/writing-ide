@@ -19,7 +19,7 @@ export type SuggestionState = {
   activeChatThreadId: string | null
 }
 
-type SuggestionListener = () => void
+type SuggestionListener = (change?: 'text') => void
 
 const createDefaultState = (): SuggestionState => ({
   suggestions: [],
@@ -34,10 +34,6 @@ const createDefaultState = (): SuggestionState => ({
 let state: SuggestionState = createDefaultState()
 
 const listeners = new Set<SuggestionListener>()
-
-const notify = () => {
-  listeners.forEach((listener) => listener())
-}
 
 const createSuggestionId = () => {
   const cryptoRef = globalThis.crypto
@@ -54,10 +50,10 @@ const appendStaleSourceId = (staleSourceMessageIds: string[], sourceMessageId: s
   return [...staleSourceMessageIds, sourceMessageId]
 }
 
-const setState = (nextState: SuggestionState, options?: { notify?: boolean }) => {
+const setState = (nextState: SuggestionState, options?: { notify?: boolean; change?: 'text' }) => {
   state = nextState
   if (options?.notify !== false) {
-    notify()
+    listeners.forEach((listener) => listener(options?.change))
   }
 }
 
@@ -129,6 +125,7 @@ export const suggestionStore = {
       {
         ...state,
         ...restored,
+        warning: null,
         suggestions: [
           ...state.suggestions.filter((suggestion) => !(
             suggestion.origin.type === 'chat'
@@ -291,25 +288,12 @@ export const suggestionStore = {
     if (suggestions.length === state.suggestions.length) return
     setState(normalizeState({ ...state, suggestions }))
   },
-  updateSuggestionReplacement: (id: string, textReplacement: string) => {
-    const nextSuggestions = state.suggestions.map((item) =>
-      item.id === id ? { ...item, textReplacement } : item,
-    )
-    const didChange = nextSuggestions.some(
-      (item, index) => item.textReplacement !== state.suggestions[index]?.textReplacement,
-    )
-    if (!didChange) return
-    setState({ ...state, suggestions: nextSuggestions })
-  },
-  updateSuggestionTextToReplace: (id: string, textToReplace: string) => {
-    const nextSuggestions = state.suggestions.map((item) =>
-      item.id === id ? { ...item, textToReplace } : item,
-    )
-    const didChange = nextSuggestions.some(
-      (item, index) => item.textToReplace !== state.suggestions[index]?.textToReplace,
-    )
-    if (!didChange) return
-    setState({ ...state, suggestions: nextSuggestions })
+  updateSuggestionText: (id: string, textToReplace: string, textReplacement: string) => {
+    const index = state.suggestions.findIndex(item => item.id === id)
+    const item = state.suggestions[index]
+    if (!item || (item.textToReplace === textToReplace && item.textReplacement === textReplacement)) return
+    const suggestions = state.suggestions.with(index, { ...item, textToReplace, textReplacement })
+    setState({ ...state, suggestions }, { change: 'text' })
   },
   setWarning: (warning: string | null) => {
     if (state.warning === warning) return

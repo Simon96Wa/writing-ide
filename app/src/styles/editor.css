@@ -77,8 +77,6 @@
 
 .editor-split-handle {
   pointer-events: auto;
-  width: 5px;
-  min-width: 5px;
 }
 
 .editor-view-slot {
@@ -249,6 +247,43 @@
   position: relative;
   overflow: hidden;
   padding: 0;
+}
+
+.editor-notice {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 12px 16px 8px;
+  padding: 6px 10px;
+}
+
+.editor-notice span {
+  min-width: 0;
+}
+
+.editor-notice-dismiss {
+  flex: 0 0 auto;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.editor-notice-dismiss:hover {
+  background: rgba(122, 63, 15, 0.08);
+}
+
+.editor-notice-dismiss:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
 }
 
 .editor-toolbar-shell {
@@ -2023,49 +2058,13 @@
 .editor-content .suggestion-insert {
   background: rgba(34, 197, 94, 0.16);
   color: #14532d;
-  border-radius: 4px;
-  padding: 0 2px;
-  margin-left: 2px;
-  white-space: pre-wrap;
-  overflow-wrap: break-word;
-  font-family: var(--editor-prose-font-family);
-  font-size: 14px;
-  line-height: var(--editor-prose-line-height);
-  letter-spacing: var(--editor-prose-letter-spacing);
-  font-weight: var(--editor-prose-font-weight);
-  border: none;
-  outline: none;
-  overflow: hidden;
-  overflow-x: hidden;
-  display: inline-block;
-  width: auto;
-  max-width: min(100%, 48ch);
-  min-width: 12ch;
-  box-sizing: border-box;
-  min-height: calc(1.35em + 4px);
-  vertical-align: text-top;
-  appearance: none;
-  resize: none;
-  caret-color: currentColor;
+  text-decoration: underline;
+  overflow-wrap: anywhere;
 }
 
-.editor-content .suggestion-delete.is-active + .suggestion-insert,
-.editor-content .suggestion-delete[data-suggestion-active='true'] + .suggestion-insert {
+.editor-content .suggestion-insert.is-active {
   background: rgba(22, 163, 74, 0.4);
   color: #114227;
-}
-
-.editor-content textarea.suggestion-insert {
-  background: rgba(34, 197, 94, 0.16);
-}
-
-.editor-content .suggestion-delete.is-active + textarea.suggestion-insert,
-.editor-content .suggestion-delete[data-suggestion-active='true'] + textarea.suggestion-insert {
-  background: rgba(22, 163, 74, 0.4);
-}
-
-.editor-content textarea.suggestion-insert:focus {
-  box-shadow: inset 0 0 0 1px rgba(21, 128, 61, 0.28);
 }
 
 .editor-ai-bubble-menu {

@@ -1,4 +1,5 @@
 import type { PanelId } from '../types/layout'
+import { AiFeaturesToggle } from './AiFeaturesToggle'
 
 type MenuBarProps = {
   collapsed: { explorer: boolean; editor: boolean; chat: boolean }
@@ -13,6 +14,8 @@ type MenuBarProps = {
   isSettingsOpen: boolean
   onOpenPromptBuilder: () => void
   isPromptBuilderActive: boolean
+  isAiFeaturesEnabled: boolean
+  onToggleAiFeatures: () => void
 }
 
 export function MenuBar({
@@ -28,6 +31,8 @@ export function MenuBar({
   isSettingsOpen,
   onOpenPromptBuilder,
   isPromptBuilderActive,
+  isAiFeaturesEnabled,
+  onToggleAiFeatures,
 }: MenuBarProps) {
   return (
     <nav className="menu-bar" aria-label="Application menu">
@@ -87,6 +92,7 @@ export function MenuBar({
         </button>
       </div>
       <div className="menu-bottom-actions">
+        <AiFeaturesToggle isEnabled={isAiFeaturesEnabled} onToggle={onToggleAiFeatures} />
         <button
           type="button"
           className={`menu-icon ${isPromptBuilderActive ? 'is-active' : ''}`}
@@ -104,6 +110,7 @@ export function MenuBar({
           type="button"
           className={`menu-icon ${isHelpActive ? 'is-active' : ''}`}
           aria-label="Open example project"
+          aria-pressed={isHelpActive}
           data-tooltip="Onboarding & Help"
           data-tooltip-placement="right"
           onClick={onOpenHelp}

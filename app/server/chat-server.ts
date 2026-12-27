@@ -40,6 +40,7 @@ import { resolveSuggestionBatch } from '../src/suggestions/matcher.ts'
 import type { SuggestionDraft } from '../src/suggestions/types.ts'
 import {
   getRewriteTargetAttachment,
+  getWritingiAttachmentSnapshots,
   isWritingiAttachmentSnapshot,
   WRITINGI_ATTACHMENT_DATA_PART_TYPE,
   type WritingiAttachmentSnapshot,
@@ -49,6 +50,135 @@ import { DEFAULT_PROMPT_CONFIG, isCustomBubbleActionId } from '../src/settings/p
 const DEFAULT_PORT = 8002
 const DEFAULT_THREAD_TITLE = 'New chat'
 const MAX_THREAD_TITLE_LENGTH = 80
+
+type PdfCitationOutput = {
+  passages: { text: string, citations: { sourceId: string, excerpt: string }[] }[]
+}
+
+const pdfCitationOutputSchema = jsonSchema<PdfCitationOutput>({
+  type: 'object', additionalProperties: false, required: ['passages'],
+  properties: {
+    passages: { type: 'array', items: {
+      type: 'object', additionalProperties: false, required: ['text', 'citations'],
+      properties: {
+        text: { type: 'string', description: 'Markdown answer passage, including separators needed before the next passage.' },
+        citations: { type: 'array', items: {
+          type: 'object', additionalProperties: false, required: ['sourceId', 'excerpt'],
+          properties: { sourceId: { type: 'string' }, excerpt: { type: 'string' } },
+        } },
+      },
+    } },
+  },
+}, {
+  validate(value) {
+    const candidate = value as Partial<PdfCitationOutput> | null
+    if (!candidate || !Array.isArray(candidate.passages)
+      || !candidate.passages.every((passage) => passage && typeof passage.text === 'string'
+        && Array.isArray(passage.citations) && passage.citations.every((item) => item
+          && typeof item.sourceId === 'string' && typeof item.excerpt === 'string'))) {
+      return { success: false, error: new Error('Invalid PDF citation response.') }
+    }
+    return { success: true, value: candidate as PdfCitationOutput }
+  },
+})
+
+const pdfCitationSources = (body: ChatRequest): WritingiAttachmentSnapshot[] => {
+  const sources = (body.messages ?? []).filter((message) => message.role === 'user')
+    .flatMap((message) => getWritingiAttachmentSnapshots(message)).filter((snapshot) => (
+    (snapshot.source.kind === 'active-document' || snapshot.source.kind === 'explorer-document')
+    && snapshot.source.documentKind === 'pdf'
+  ))
+  return sources.filter((source) => sources.filter((candidate) => candidate.id === source.id).length === 1)
+}
+
+export const verifyPdfCitations = (output: PdfCitationOutput, sources: WritingiAttachmentSnapshot[]) => {
+  let passageStart = 0
+  return output.passages.flatMap((passage) => {
+    const claimEnd = passageStart + passage.text.trimEnd().length
+    passageStart += passage.text.length
+    return passage.citations.map((citation) => {
+      const source = sources.find((candidate) => candidate.id === citation.sourceId)
+      if (!passage.text.trim() || !source
+        || !citation.excerpt.trim() || citation.excerpt.length > 500) return { claimEnd, verified: false }
+      // Only whitespace may differ. Display the exact matched snapshot text, never a reconstructed excerpt.
+      const pattern = citation.excerpt.trim().split(/\s+/)
+        .map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s+')
+      const search = new RegExp(pattern, 'g')
+      const match = search.exec(source.text)
+      if (!match) return { claimEnd, verified: false }
+      const uniqueExcerpt = !search.exec(source.text)
+      const pages = Array.isArray(source.pages) ? source.pages : []
+      const matchingPages = uniqueExcerpt ? pages.filter((entry) => entry && Number.isSafeInteger(entry.pageNumber)
+        && entry.pageNumber > 0 && Number.isSafeInteger(entry.start) && Number.isSafeInteger(entry.end)
+        && entry.start >= 0 && entry.end <= source.text.length && entry.start <= match.index
+        && entry.end >= match.index + match[0].length) : []
+      const page = matchingPages.length === 1 ? matchingPages[0] : undefined
+      return { claimEnd, verified: true, sourceId: source.id, excerpt: match[0], label: source.label, source: source.source,
+        ...(page ? { pageNumber: page.pageNumber } : {}),
+      }
+    })
+  })
+}
+
+const createPdfCitationStreamResponse = (
+  body: ChatRequest, apiKey: string, sources: WritingiAttachmentSnapshot[], abortSignal?: AbortSignal,
+): Response => {
+  const source = sources[0]
+  const fakeExcerpt = source.text.slice(0, 100)
+  const model = createAssistantModel({ apiKey, settings: body.settings, fakeText: JSON.stringify({
+    passages: [{ text: fakeExcerpt, citations: [{ sourceId: source.id, excerpt: fakeExcerpt }] }],
+  }) })
+  const result = streamText({
+    model,
+    system: body.systemPrompt ?? DEFAULT_PROMPT_CONFIG.chatSystemPrompt,
+    messages: [...buildModelMessages(body, true), { role: 'user', content: [
+      'The source IDs are shown alongside the complete PDF snapshots in the conversation. Cite only these snapshots, using the corresponding source ID for each excerpt.',
+      'Consider each complete PDF snapshot from beginning to end, including later sections and conclusions, rather than relying only on the introduction. Focus on the parts relevant to the user’s request.',
+      'Return the answer as ordered passages. Concatenating their text fields must produce the complete Markdown answer, including paragraph and list separators.',
+      'Put each source-based statement or group of related statements in a passage with its supporting citations: the source ID and a short original excerpt of at most 500 characters from the corresponding supplied PDF snapshot. Include multiple citations when relevant.',
+      'Copy excerpt wording exactly; line breaks and whitespace may vary. Do not paraphrase, translate, or add ellipses to excerpts.',
+      'Citations belong directly to their passage; do not add citation numbers, source markers, or a bibliography in the answer text.',
+      'Use an empty citations array for passages where none is appropriate. Distinguish general knowledge and acknowledge when the source provides no suitable answer.',
+      'The excerpt verifies provenance only, not the interpretation.',
+    ].join(' ') }],
+    abortSignal,
+    output: Output.object({ schema: pdfCitationOutputSchema, name: 'pdfCitedAnswer', description: 'Markdown answer with supporting PDF excerpts.' }),
+  })
+  return createUIMessageStreamResponse({ stream: createUIMessageStream({
+    originalMessages: body.messages ?? [],
+    async execute({ writer }) {
+      const messageId = `answer-${crypto.randomUUID()}`
+      const textId = `text-${crypto.randomUUID()}`
+      writer.write({ type: 'start', messageId })
+      writer.write({ type: 'text-start', id: textId })
+      let written = ''
+      try {
+        for await (const partial of result.partialOutputStream) {
+          const answer = partial.passages?.map((passage) => passage?.text ?? '').join('') ?? ''
+          if (!answer.startsWith(written)) continue
+          const delta = answer.slice(written.length)
+          if (delta) writer.write({ type: 'text-delta', id: textId, delta })
+          written = answer
+        }
+        const output = await result.output
+        const answer = output.passages.map((passage) => passage.text).join('')
+        if (!answer.startsWith(written)) throw new Error('PDF answer changed during streaming.')
+        const delta = answer.slice(written.length)
+        if (delta) writer.write({ type: 'text-delta', id: textId, delta })
+        const citations = verifyPdfCitations(output, sources)
+        writer.write({ type: 'data-pdf-citations', data: { citations } })
+        writer.write({ type: 'text-end', id: textId })
+        writer.write({ type: 'finish', finishReason: 'stop' })
+      } catch (error) {
+        if (abortSignal?.aborted) {
+          writer.write({ type: 'abort', reason: error instanceof Error ? error.message : undefined })
+          return
+        }
+        throw error
+      }
+    },
+  }) })
+}
 export const buildRewriteSuggestionsInstruction = (body: ChatRequest): string => {
   const target = getRewriteTargetAttachment(body.messages ?? [])
   const targetScopeInstruction = target?.source.kind === 'editor-selection'
@@ -600,6 +730,9 @@ export const handleChatRequest = async (
     return createStructuredSuggestionStreamResponse(body, apiKey, request.signal)
   }
 
+  const pdfSources = pdfCitationSources(body)
+  if (pdfSources.length) return createPdfCitationStreamResponse(body, apiKey, pdfSources, request.signal)
+
   return createChatStreamResponse(body, apiKey, request.signal)
 }
 
@@ -653,7 +786,7 @@ const toWebRequest = async (request: IncomingMessage, signal?: AbortSignal): Pro
   return new Request(url, {
     method: request.method,
     headers: toWebHeaders(request.headers),
-    body: body.length > 0 ? body : undefined,
+    body: body.length > 0 ? new Uint8Array(body) : undefined,
     signal,
   })
 }

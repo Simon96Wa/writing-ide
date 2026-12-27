@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import 'pdfjs-dist/web/pdf_viewer.css'
 import type { AnnotationEditorUIManager, PDFDocumentProxy } from 'pdfjs-dist'
 import type { EventBus, PDFFindController, PDFLinkService, PDFViewer } from 'pdfjs-dist/web/pdf_viewer.mjs'
@@ -10,11 +10,12 @@ import type { BubbleAction } from '../settings/prompt-config'
 import { loadPdfJs, loadPdfViewer } from '../utils/pdfjs'
 import { evaluatePdfPermissions, type PdfReaderPermissions } from '../utils/pdf-permissions'
 import { FloatingPopover } from './FloatingPopover'
+import { EditorNotice } from './EditorNotice'
 import type { FloatingPopoverRect } from './floatingPopoverPosition'
-import { AiFeaturesToggle } from './AiFeaturesToggle'
 
 type PdfViewerTabProps = {
   tab: OpenTab
+  notices?: ReactNode
   isActive: boolean
   isReadOnly?: boolean
   onPdfMutation?: (serializePdf: () => Promise<Uint8Array>) => void
@@ -22,6 +23,7 @@ type PdfViewerTabProps = {
   readPersistedPdf?: (tabId: string) => Promise<File>
   highlightNavigation?: { highlightId: string, pageNumber: number, requestId: string } | null
   selectionNavigation?: { requestId: string, passages: PdfPassage[] } | null
+  citationNavigation?: { requestId: string, excerpt: string, pageNumber?: number } | null
   /** Session-only source choices, owned above the PDF.js document boundary. */
   selectedHighlightIds?: readonly string[]
   onHighlightContextSelectionChange?: (tabId: string, selectedHighlightIds: string[]) => void
@@ -29,7 +31,6 @@ type PdfViewerTabProps = {
   onSaveTab?: (tabId: string) => void | Promise<unknown>
   isSaving?: boolean
   isAiFeaturesEnabled?: boolean
-  onToggleAiFeatures?: () => void
   onAddSelectionToChat?: (selection: PdfSelectionChatSource) => void
   chatBubbleActions?: readonly BubbleAction[]
   onSendBubbleActionToChat?: (actionId: string, selection: PdfSelectionChatSource) => void
@@ -216,7 +217,7 @@ function getHighlightText(annotation: PdfHighlightAnnotation) {
 type PdfSelectionSnapshot = {
   passages?: PdfPassage[]
   text: string
-  anchorRect: FloatingPopoverRect
+  anchorRect: FloatingPopoverRect | null
 }
 
 type PdfSelectionMenuAction = {
@@ -572,6 +573,7 @@ function PdfSelectionMenu({
  */
 export function PdfViewerTab({
   tab,
+  notices,
   isActive,
   isReadOnly = false,
   onPdfMutation,
@@ -579,13 +581,13 @@ export function PdfViewerTab({
   readPersistedPdf,
   highlightNavigation,
   selectionNavigation,
+  citationNavigation,
   selectedHighlightIds = EMPTY_SELECTED_HIGHLIGHT_IDS,
   onHighlightContextSelectionChange,
   onSavedHighlightsChange,
   onSaveTab,
   isSaving = false,
   isAiFeaturesEnabled = false,
-  onToggleAiFeatures = () => undefined,
   onAddSelectionToChat,
   chatBubbleActions = [],
   onSendBubbleActionToChat,
@@ -630,6 +632,7 @@ export function PdfViewerTab({
   const pendingHighlightFlashRef = useRef<{ annotationId: string, pageNumber: number } | null>(null)
   const pendingHighlightFlashTimeoutRef = useRef<number | null>(null)
   const handledHighlightNavigationRef = useRef<string | null>(null)
+  const handledCitationNavigationRef = useRef<string | null>(null)
   const annotationFlashRef = useRef<{ element: Element, className: string, timeout: number } | null>(null)
   const landingMarkerTimeoutRef = useRef<number | null>(null)
   const landingMarkerRequestRef = useRef(0)
@@ -668,12 +671,38 @@ export function PdfViewerTab({
   const [readingGuideSide, setReadingGuideSide] = useState<'left' | 'right'>('left')
   const [findQuery, setFindQuery] = useState('')
   const [findMatches, setFindMatches] = useState({ current: 0, total: 0 })
+  const [citationSearchNotice, setCitationSearchNotice] = useState<string | null>(null)
   const [isHighlightListCollapsed, setIsHighlightListCollapsed] = useState(true)
   const [highlightListStatus, setHighlightListStatus] = useState<'idle' | 'loading' | 'ready'>('idle')
   const [highlightIndex, setHighlightIndex] = useState<PdfHighlightIndex | null>(null)
   const [pdfSelection, setPdfSelection] = useState<PdfSelectionSnapshot | null>(null)
 
   const currentHighlightRevision = persistedRevision ?? 0
+
+  useEffect(() => {
+    const bus = eventBusRef.current
+    const viewer = viewerRef.current
+    if (!isActive || status !== 'ready' || !bus || !viewer || !citationNavigation
+      || handledCitationNavigationRef.current === citationNavigation.requestId) return undefined
+    handledCitationNavigationRef.current = citationNavigation.requestId
+    const { excerpt, pageNumber } = citationNavigation
+    isFindOpenRef.current = true
+    setIsFindOpen(true)
+    setFindQuery(excerpt)
+    setFindMatches({ current: 0, total: 0 })
+    const onSearchState = (event: Record<string, unknown>) => {
+      if (event.rawQuery !== excerpt || event.state !== 1) return // PDF.js FindState.NOT_FOUND
+      if (pageNumber && pageNumber <= pageCount) viewer.currentPageNumber = pageNumber
+      setCitationSearchNotice(pageNumber && pageNumber <= pageCount
+        ? `Could not locate the excerpt; opened page ${pageNumber}.`
+        : 'Could not locate the excerpt in this PDF.')
+      bus.off('updatefindcontrolstate', onSearchState)
+    }
+    bus.on('updatefindcontrolstate', onSearchState)
+    bus.dispatch('find', { source: 'WritingiFindBar', type: '', query: excerpt, phraseSearch: true,
+      caseSensitive: false, entireWord: false, highlightAll: true, findPrevious: false })
+    return () => bus.off('updatefindcontrolstate', onSearchState)
+  }, [citationNavigation, isActive, pageCount, status])
   const isHighlightListOpen = !isHighlightListCollapsed
   const savedHighlights = highlightIndex?.revision === currentHighlightRevision
     ? highlightIndex.items
@@ -828,12 +857,22 @@ export function PdfViewerTab({
     return () => window.cancelAnimationFrame(frameId)
   }, [capturePdfSelection, dismissPdfSelectionMenu, isActive, isAiFeaturesEnabled, readerPermissions?.canCopy])
 
+  const hasPdfSelection = pdfSelection !== null
   useEffect(() => {
-    if (!pdfSelection) return undefined
+    if (!hasPdfSelection) return undefined
     const reader = readerRef.current
-    // PDF.js changes text-layer DOM as part of its native selection and copy
-    // handling. A DOM mutation is therefore not evidence that this snapshot's
-    // geometry moved; only viewport changes below invalidate its anchor.
+    const repositionMenu = () => {
+      const selection = window.getSelection()
+      if (!reader || !selection?.rangeCount || !reader.contains(selection.anchorNode)) {
+        dismissPdfSelectionMenu()
+        return
+      }
+      const rect = selection.getRangeAt(0).getBoundingClientRect()
+      const viewport = reader.getBoundingClientRect()
+      const visible = rect.bottom > viewport.top && rect.top < viewport.bottom
+        && rect.right > viewport.left && rect.left < viewport.right
+      setPdfSelection(current => current && { ...current, anchorRect: visible ? rect : null })
+    }
     let readerSize = reader
       ? { width: reader.clientWidth, height: reader.clientHeight }
       : null
@@ -848,14 +887,14 @@ export function PdfViewerTab({
           readerSize = nextSize
         })
     if (resizeObserver && reader) resizeObserver.observe(reader)
-    reader?.addEventListener('scroll', dismissPdfSelectionMenu)
+    reader?.addEventListener('scroll', repositionMenu)
     window.addEventListener('resize', dismissPdfSelectionMenu)
     return () => {
       resizeObserver?.disconnect()
-      reader?.removeEventListener('scroll', dismissPdfSelectionMenu)
+      reader?.removeEventListener('scroll', repositionMenu)
       window.removeEventListener('resize', dismissPdfSelectionMenu)
     }
-  }, [dismissPdfSelectionMenu, pdfSelection])
+  }, [dismissPdfSelectionMenu, hasPdfSelection])
 
   const applyPageWidthFit = useCallback(() => {
     const viewer = viewerRef.current
@@ -1907,7 +1946,6 @@ export function PdfViewerTab({
             <path d="M4 6a2 2 0 1 1 0 4 2 2 0 0 1 0-4m2.625.547a3 3 0 0 0-5.584.953H.5a.5.5 0 0 0 0 1h.541A3 3 0 0 0 7 8a1 1 0 0 1 2 0 3 3 0 0 0 5.959.5h.541a.5.5 0 0 0 0-1h-.541a3 3 0 0 0-5.584-.953A2 2 0 0 0 8 6c-.532 0-1.016.208-1.375.547M14 8a2 2 0 1 1-4 0 2 2 0 0 1 4 0" />
           </svg>
         </button>
-        <AiFeaturesToggle isEnabled={isAiFeaturesEnabled} onToggle={onToggleAiFeatures} />
         <div className="pdf-viewer-toolbar-separator" aria-hidden="true" />
         <div ref={highlightToolRef} className="pdf-highlight-tool">
           <button type="button" className={`editor-toolbar-button${isHighlightActive ? ' is-active' : ''}`} aria-label="Highlight" aria-pressed={isHighlightActive} data-tooltip="Highlight (Alt+Shift+H)" aria-describedby={!canAnnotate ? permissionNoticeId : undefined} disabled={!canAnnotate} onClick={() => isHighlightActive ? exitHighlightTool() : activateHighlightTool(highlightColor)}>
@@ -2013,7 +2051,9 @@ export function PdfViewerTab({
         </button>
       </div>
     </div>
-    {pdfSelection && pdfSelectionActions.length ? (
+    {notices}
+    {citationSearchNotice ? <EditorNotice key={citationSearchNotice} message={citationSearchNotice} onDismiss={() => setCitationSearchNotice(null)} /> : null}
+    {pdfSelection?.anchorRect && pdfSelectionActions.length ? (
       <PdfSelectionMenu anchorRect={pdfSelection.anchorRect} actions={pdfSelectionActions} />
     ) : null}
     {/* Legacy find bar retained here temporarily for reference.

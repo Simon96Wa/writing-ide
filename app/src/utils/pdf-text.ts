@@ -2,6 +2,7 @@ import { loadPdfJs } from './pdfjs'
 
 export type ExtractPdfTextResult = {
   text: string
+  pages: { pageNumber: number, start: number, end: number }[]
 }
 
 const normalizePageText = (segments: string[]): string =>
@@ -20,6 +21,7 @@ export const extractPdfText = async (
   const pdf = await loadingTask.promise
 
   let text = ''
+  const pages: ExtractPdfTextResult['pages'] = []
 
   try {
     for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber += 1) {
@@ -43,7 +45,9 @@ export const extractPdfText = async (
       }
 
       const separator = text ? '\n\n' : ''
+      const start = text.length + separator.length
       text = `${text}${separator}${pageText}`
+      pages.push({ pageNumber, start, end: text.length })
     }
   } finally {
     await loadingTask.destroy()
@@ -51,5 +55,6 @@ export const extractPdfText = async (
 
   return {
     text,
+    pages,
   }
 }

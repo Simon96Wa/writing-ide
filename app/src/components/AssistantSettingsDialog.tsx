@@ -81,7 +81,7 @@ export function AssistantSettingsDialog({ isOpen, state, onClose, onSave, onUnlo
               <input className="settings-input" type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="off" spellCheck={false} aria-label={isSetup || isMigration ? 'Set unlock password' : 'Unlock password'} disabled={isBusy} required />
             </label>
           ) : null}
-          {errorMessage ? <p className="settings-note" role="alert">{errorMessage}</p> : null}
+          {errorMessage ? <p className="settings-note settings-note--error" role="alert">{errorMessage}</p> : null}
           <p className="settings-note">The key is encrypted locally in this browser. Choose a strong, unique unlock password. Unlock it after reopening Writing IDE. A forgotten password cannot be recovered: replace the saved key instead. Clearing browser data removes the saved key.</p>
           <div className="settings-dialog-actions">
             {status === 'error' ? <button type="button" className="action-button" onClick={() => { void onRetry() }} disabled={isBusy}>Retry storage</button> : null}
