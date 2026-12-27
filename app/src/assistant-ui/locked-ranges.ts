@@ -1,6 +1,7 @@
 import { Extension } from '@tiptap/core'
 import { Plugin, PluginKey, type EditorState, type Transaction } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
+import { isSuggestionPreviewRefresh } from '../suggestions/apply'
 
 export type LockedRange = {
   id: string
@@ -92,7 +93,8 @@ export const lockedRangeDecorationsExtension = Extension.create<{
       new Plugin({
         key: lockedRangePluginKey,
         filterTransaction: (tr, state) => (
-          !tr.docChanged || !transactionTouchesLockedRange(tr, getLockedRanges(state))
+          // The response installs its inline preview before the request releases its lock.
+          !tr.docChanged || isSuggestionPreviewRefresh(tr) || !transactionTouchesLockedRange(tr, getLockedRanges(state))
         ),
         state: {
           init: (_, state) => createState(state.doc, getCurrentRanges()),

@@ -752,6 +752,28 @@ describe('EditorPanel AI Bubble Menu', () => {
     expect(window.getSelection()?.toString()).toBe('Wrong')
   })
 
+  it('shows corrections returned while the Ctrl+A rewrite range is still locked', async () => {
+    const user = userEvent.setup()
+    const { container } = renderEditorPanel('First typo.\n\nSecond error.', {
+      isAiFeaturesEnabled: true,
+      isAssistantAvailable: true,
+      onRunAiBubbleCommand: async (_, selection) => {
+        await Promise.resolve()
+        suggestionStore.addSuggestions([
+          { textBefore: 'First ', textToReplace: 'typo', textAfter: '.', textReplacement: 'word', reason: 'Edit' },
+          { textBefore: 'Second ', textToReplace: 'error', textAfter: '.', textReplacement: 'word', reason: 'Edit' },
+        ], { documentId: selection.documentId, documentName: selection.documentName })
+      },
+    })
+    const editor = await screen.findByRole('textbox', { name: /editor for draft\.md/i })
+    editor.focus()
+    await user.keyboard('{Control>}a{/Control}')
+    await user.click(await screen.findByRole('button', { name: 'Correct' }))
+    await waitForSuggestionCount(container, 2)
+    await user.click(screen.getByRole('button', { name: /accept all suggestions/i }))
+    expect(editor).toHaveTextContent('First word.Second word.')
+  })
+
   it('shows the Bubble Menu for Ctrl+A and preserves paragraph breaks in both selection actions', async () => {
     const user = userEvent.setup()
     const onRunAiBubbleCommand = vi.fn()
@@ -1297,7 +1319,7 @@ describe('EditorPanel suggestion review actions', () => {
     suggestionStore.reset()
   })
 
-  it('selects a suggestion by click, focuses its detail card, and accepts it', async () => {
+  it('previews a suggestion and focuses its detail card on card click', async () => {
     const onContentChange = vi.fn()
     const user = userEvent.setup()
     const { container } = renderEditorPanel('The quick brown fox jumps.', onContentChange)
@@ -1320,6 +1342,8 @@ describe('EditorPanel suggestion review actions', () => {
     await user.click(suggestion as HTMLElement)
 
     const hoverUi = await screen.findByRole('dialog', { name: /suggestion details/i })
+    expect(hoverUi).not.toHaveFocus()
+    await user.click(hoverUi)
     expect(hoverUi).toHaveFocus()
     expect(within(hoverUi).getByText(/tighter wording/i)).toBeInTheDocument()
     expect(within(hoverUi).getByText(/ralph/i)).toBeInTheDocument()
@@ -1397,7 +1421,7 @@ describe('EditorPanel suggestion review actions', () => {
     })
   })
 
-  it('does not activate a suggestion when it is only hovered', async () => {
+  it('previews a suggestion on hover and dismisses it on leaving', async () => {
     const { container } = renderEditorPanel('The quick brown fox jumps.')
     suggestionStore.addSuggestions([{
       textBefore: 'The ', textToReplace: 'quick', textAfter: ' brown', textReplacement: 'swift', reason: 'Tighter wording', author: 'Ralph',
@@ -1406,11 +1430,12 @@ describe('EditorPanel suggestion review actions', () => {
     await waitForSuggestionCount(container, 1)
     fireEvent.mouseOver(container.querySelector('.suggestion-delete') as HTMLElement)
 
-    expect(screen.queryByRole('dialog', { name: /suggestion details/i })).toBeNull()
-    expect(container.querySelector('.suggestion-delete')).toHaveAttribute('data-suggestion-active', 'false')
+    expect(await screen.findByRole('dialog', { name: /suggestion details/i })).not.toHaveFocus()
+    fireEvent.mouseOut(container.querySelector('.suggestion-delete') as HTMLElement)
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: /suggestion details/i })).toBeNull())
   })
 
-  it('selects a suggestion from its inline replacement and transfers review focus to the card', async () => {
+  it('keeps focus in the editor while editing the original after previewing the replacement', async () => {
     const user = userEvent.setup()
     const { container } = renderEditorPanel('The quick brown fox jumps.')
     suggestionStore.addSuggestions([{
@@ -1421,8 +1446,13 @@ describe('EditorPanel suggestion review actions', () => {
     await user.click(container.querySelector('.suggestion-insert') as HTMLElement)
 
     const card = await screen.findByRole('dialog', { name: /suggestion details/i })
-    expect(card).toHaveFocus()
-    expect(container.querySelector('.suggestion-delete')).toHaveAttribute('data-suggestion-active', 'true')
+    expect(card).not.toHaveFocus()
+    const editor = screen.getByRole('textbox', { name: /editor for draft\.md/i })
+    await user.click(container.querySelector('.suggestion-delete') as HTMLElement)
+    selectEditorText(editor, 'quick')
+    await user.keyboard('rare')
+    expect(editor).toHaveFocus()
+    expect(container.querySelector('.suggestion-delete')).toHaveTextContent('rare')
   })
 
   it('reviews suggestions in live document order with Shift and arrow keys', async () => {
@@ -1438,6 +1468,9 @@ describe('EditorPanel suggestion review actions', () => {
     await user.click(container.querySelectorAll('.suggestion-delete')[1] as HTMLElement)
     const card = await screen.findByRole('dialog', { name: /suggestion details/i })
 
+    await user.click(card)
+    await user.hover(container.querySelectorAll('.suggestion-delete')[2])
+    expect(within(card).getByText(/second/i)).toBeInTheDocument()
     await user.keyboard('{Shift>}{ArrowLeft}{/Shift}')
     expect(within(card).getByText(/first/i)).toBeInTheDocument()
     await user.keyboard('{Shift>}{ArrowUp}{/Shift}')
@@ -1497,6 +1530,7 @@ describe('EditorPanel suggestion review actions', () => {
 
     await waitForSuggestionCount(container, 3)
     await user.click(container.querySelectorAll('.suggestion-delete')[0] as HTMLElement)
+    await user.click(await screen.findByRole('dialog', { name: /suggestion details/i }))
     await user.keyboard('a')
     const card = await screen.findByRole('dialog', { name: /suggestion details/i })
     expect(within(card).getByText(/second/i)).toBeInTheDocument()
@@ -1518,6 +1552,7 @@ describe('EditorPanel suggestion review actions', () => {
 
     await waitForSuggestionCount(container, 1)
     await user.click(container.querySelector('.suggestion-delete') as HTMLElement)
+    await user.click(await screen.findByRole('dialog', { name: /suggestion details/i }))
     const replacement = container.querySelector('.suggestion-insert') as HTMLElement
     await user.click(replacement)
     const textbox = screen.getByRole('textbox', { name: /editor for draft\.md/i })
@@ -1526,7 +1561,6 @@ describe('EditorPanel suggestion review actions', () => {
 
     expect(textbox).toHaveFocus()
     expect(container.querySelector('.suggestion-insert')).toHaveTextContent('swiftar')
-    expect(screen.queryByRole('dialog', { name: /suggestion details/i })).toBeNull()
     expect(suggestionStore.getState().suggestions).toHaveLength(1)
   })
 

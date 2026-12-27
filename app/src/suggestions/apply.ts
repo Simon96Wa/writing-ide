@@ -41,6 +41,9 @@ export const SKIP_SUGGESTION_TEXT_SYNC_META = 'skipSuggestionTextSync'
 
 const suggestionPluginKey = new PluginKey<SuggestionPluginState>('suggestionDecorations')
 
+export const isSuggestionPreviewRefresh = (tr: Transaction): boolean =>
+  tr.getMeta(suggestionPluginKey)?.ranges !== undefined
+
 const buildTextIndexMap = (doc: ProseMirrorNode, blockSeparator = '\n'): TextIndexMap => {
   const positions: number[] = []
   const indicesByPosition = new Map<number, number>()
@@ -358,7 +361,10 @@ export const suggestionDecorationsExtension = Extension.create<{
           const owner = view.dom.ownerDocument
           owner.addEventListener('selectionchange', track)
           view.dom.addEventListener('beforeinput', track)
-          const unsubscribe = suggestionStore.subscribe(() => refreshSuggestionDecorations(view.state, view.dispatch))
+          const unsubscribe = suggestionStore.subscribe(change => {
+            // Text edits already mapped the inline decorations in the editor transaction.
+            if (change !== 'text') refreshSuggestionDecorations(view.state, view.dispatch)
+          })
           return {
             destroy: () => {
               editorView = undefined
@@ -369,13 +375,25 @@ export const suggestionDecorationsExtension = Extension.create<{
             update: (next, prev) => {
               if (next.state.doc === prev.doc) return
               const ranges = getSuggestionRanges(next.state)
+              if (!Object.keys(ranges).length) return
+              const before = prev.doc.content
+              const after = next.state.doc.content
+              const start = before.findDiffStart(after)
+              const end = before.findDiffEnd(after)
+              const previous = getSuggestionRanges(prev)
               for (const item of getSuggestions()) {
                 const range = ranges[item.id]
                 if (!range) continue
+                const old = previous[item.id]
+                if (old && start !== null && end && (
+                  (range.to < start && old.to < start) ||
+                  (range.from > end.b && old.from > end.a)
+                )) continue
                 const original = getDocTextInRange(next.state.doc, range.from, range.split)
                 const proposed = getDocTextInRange(next.state.doc, range.split, range.to)
-                if (original !== item.textToReplace) suggestionStore.updateSuggestionTextToReplace(item.id, original)
-                if (proposed !== item.textReplacement) suggestionStore.updateSuggestionReplacement(item.id, proposed)
+                if (original !== item.textToReplace || proposed !== item.textReplacement) {
+                  suggestionStore.updateSuggestionText(item.id, original, proposed)
+                }
               }
             },
           }

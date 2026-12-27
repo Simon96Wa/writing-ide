@@ -1,5 +1,5 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FocusEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
-import { Extension, type JSONContent } from '@tiptap/core'
+import { Extension, type EditorEvents, type JSONContent } from '@tiptap/core'
 import { EditorContent, useEditor, useEditorState, type Editor } from '@tiptap/react'
 import { BubbleMenu } from '@tiptap/react/menus'
 import { AllSelection, Plugin, TextSelection, type EditorState } from '@tiptap/pm/state'
@@ -1434,7 +1434,7 @@ const TabEditor = ({
   const correctShortcutRef = useRef<(() => void) | null>(null)
   const surfaceRef = useRef<HTMLDivElement | null>(null)
   const suggestionCardRef = useRef<HTMLDivElement | null>(null)
-  const isEditingActiveSuggestionRef = useRef(false)
+  const suggestionDismissTimer = useRef<number | undefined>(undefined)
   const lastEmittedContentRef = useRef(tab.content)
   const activeSuggestionIdRef = useRef<string | null>(null)
   const lockedRangesRef = useRef<LockedRange[]>([])
@@ -1646,10 +1646,17 @@ const TabEditor = ({
       setWordCount((current) => current === nextWordCount ? current : nextWordCount)
     }
 
+    let timer: number | undefined
+    const handleTransaction = ({ transaction }: EditorEvents['transaction']) => {
+      if (transaction.before === editor.state.doc) return
+      window.clearTimeout(timer)
+      timer = window.setTimeout(syncWordCount, 150)
+    }
     syncWordCount()
-    editor.on('transaction', syncWordCount)
+    editor.on('transaction', handleTransaction)
     return () => {
-      editor.off('transaction', syncWordCount)
+      window.clearTimeout(timer)
+      editor.off('transaction', handleTransaction)
     }
   }, [editor])
 
@@ -1753,12 +1760,8 @@ const TabEditor = ({
 
   useEffect(() => {
     if (!editor) return
-    const current = documentMarkdown(editor)
-    if (tab.content === lastEmittedContentRef.current) {
-      refreshSuggestionDecorations(editor.state, editor.view.dispatch)
-      return
-    }
-    if (current !== tab.content) {
+    if (tab.content === lastEmittedContentRef.current) return
+    if (documentMarkdown(editor) !== tab.content) {
       editor
         .chain()
         .setMeta('addToHistory', false)
@@ -1880,10 +1883,12 @@ const TabEditor = ({
     refreshSuggestionDecorations(editor.state, editor.view.dispatch)
   }, [editor, activeSuggestionId])
 
+  useEffect(() => () => window.clearTimeout(suggestionDismissTimer.current), [])
+
   useLayoutEffect(() => {
-    if (!activeSuggestion || !reviewFocusRequest) return
+    if (!reviewFocusRequest) return
     suggestionCardRef.current?.focus()
-  }, [activeSuggestion, reviewFocusRequest])
+  }, [reviewFocusRequest])
 
   useLayoutEffect(() => {
     if (!activeSuggestionId || !activeSuggestion) {
@@ -2003,6 +2008,7 @@ const TabEditor = ({
   }
 
   const activateSuggestion = (suggestionId: string, options?: { scrollIntoView?: boolean }) => {
+    window.clearTimeout(suggestionDismissTimer.current)
     const range = getSuggestionRanges(editor.state)[suggestionId]
     if (!range) return
 
@@ -2014,6 +2020,7 @@ const TabEditor = ({
   }
 
   const closeSuggestionCard = () => {
+    window.clearTimeout(suggestionDismissTimer.current)
     setActiveSuggestionId(null)
     setSuggestionCardPosition(null)
   }
@@ -2064,11 +2071,20 @@ const TabEditor = ({
     continueReviewWith(nextSuggestionId)
   }
 
-  const activateSuggestionForNode = (suggestionNode: HTMLElement | null) => {
-    if (!suggestionNode) return
-    const suggestionId = suggestionNode.dataset.suggestionId
-    if (!suggestionId) return
-    activateSuggestion(suggestionId)
+  const handleSuggestionHover = (event: MouseEvent<HTMLDivElement>) => {
+    if (suggestionCardRef.current?.contains(document.activeElement)) return
+    const interaction = getSuggestionCardInteraction(event.target, surfaceRef.current, suggestionCardRef.current)
+    if (interaction.type !== 'dismiss') {
+      window.clearTimeout(suggestionDismissTimer.current)
+      if (interaction.type === 'show') setActiveSuggestionId(interaction.suggestionNode.dataset.suggestionId ?? null)
+    }
+  }
+
+  const dismissSuggestionPreview = () => {
+    if (!activeSuggestionId || suggestionCardRef.current?.contains(document.activeElement)) return
+    window.clearTimeout(suggestionDismissTimer.current)
+    // Let the pointer cross the gap between the text and its detail card.
+    suggestionDismissTimer.current = window.setTimeout(closeSuggestionCard, 200)
   }
 
   const handleFocusCapture = (event: FocusEvent<HTMLDivElement>) => {
@@ -2096,15 +2112,9 @@ const TabEditor = ({
       }
     }
 
-    if (isEditingActiveSuggestionRef.current) {
-      isEditingActiveSuggestionRef.current = false
-      closeSuggestionCard()
-      return
-    }
-
     const interaction = getSuggestionCardInteraction(event.target, surfaceRef.current, suggestionCardRef.current)
     if (interaction.type === 'show') {
-      activateSuggestionForNode(interaction.suggestionNode)
+      setActiveSuggestionId(interaction.suggestionNode.dataset.suggestionId ?? null)
       return
     }
     if (interaction.type === 'dismiss') {
@@ -2240,13 +2250,6 @@ const TabEditor = ({
     onSendBubbleActionToChat?.(actionId, { documentId: tab.id, documentName: tab.name, text })
   }
 
-  const handleMouseDownCapture = (event: MouseEvent<HTMLDivElement>) => {
-    const target = event.target instanceof HTMLElement ? event.target : null
-    isEditingActiveSuggestionRef.current = Boolean(
-      target?.closest('.suggestion-insert') && document.activeElement === suggestionCardRef.current,
-    )
-  }
-
   const cancelBubbleRewriteRequest = (id: string) => {
     requestAbortControllersRef.current.get(id)?.abort()
     requestAbortControllersRef.current.delete(id)
@@ -2318,7 +2321,8 @@ const TabEditor = ({
     <div
       ref={surfaceRef}
       className={`editor-surface ${isActive ? 'is-active' : 'is-hidden'}`}
-      onMouseDownCapture={handleMouseDownCapture}
+      onMouseOver={handleSuggestionHover}
+      onMouseOut={dismissSuggestionPreview}
       onFocusCapture={handleFocusCapture}
       onClickCapture={handleClickCapture}
     >

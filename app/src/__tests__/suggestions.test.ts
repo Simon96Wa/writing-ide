@@ -65,6 +65,12 @@ const buildThreadMessage = (
 })
 
 describe('suggestionStore', () => {
+  it('clears a failed match warning when returning to the session list', () => {
+    suggestionStore.setWarning('27 suggestions could not be found.')
+    suggestionStore.restoreFromThread([], { threadId: null, notify: true })
+    expect(suggestionStore.getState().warning).toBeNull()
+  })
+
   beforeEach(() => {
     suggestionStore.clear()
   })
@@ -351,7 +357,7 @@ describe('suggestionStore', () => {
     ])
 
     const [suggestion] = suggestionStore.getState().suggestions
-    suggestionStore.updateSuggestionReplacement(suggestion!.id, 'C')
+    suggestionStore.updateSuggestionText(suggestion!.id, suggestion!.textToReplace, 'C')
     suggestionStore.removeSuggestions([suggestion!.id])
     suggestionStore.discardActiveBatch()
 
@@ -379,7 +385,7 @@ describe('suggestionStore', () => {
 
     suggestionStore.restoreFromThread(threadMessages)
     const [suggestion] = suggestionStore.getState().suggestions
-    suggestionStore.updateSuggestionReplacement(suggestion!.id, 'Bearbeitet')
+    suggestionStore.updateSuggestionText(suggestion!.id, suggestion!.textToReplace, 'Bearbeitet')
 
     suggestionStore.restoreFromThread(threadMessages)
 
