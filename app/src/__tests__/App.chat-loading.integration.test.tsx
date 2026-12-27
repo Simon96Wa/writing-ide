@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { webcrypto } from 'node:crypto'
 import userEvent from '@testing-library/user-event'
 import { IDBFactory } from 'fake-indexeddb'
@@ -202,12 +202,12 @@ describe('App chat loading with the real assistant-ui provider', () => {
     await user.click(screen.getByRole('button', { name: 'Settings' }))
     const password = screen.getByLabelText('Unlock password')
     await user.type(password, 'incorrect password')
-    await user.click(screen.getByRole('button', { name: 'Unlock' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent('Could not unlock')
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Unlock' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not unlock key. Check password or saved data.')
     expect(fetchMock).not.toHaveBeenCalled()
     await user.clear(password)
     await user.type(password, 'unlock password')
-    await user.click(screen.getByRole('button', { name: 'Unlock' }))
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Unlock' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
     await waitFor(() => expect(fetchMock).toHaveBeenCalled())
     expect(JSON.parse(fetchMock.mock.calls[0]![1]!.body as string).settings.apiKey).toBe('saved-key')

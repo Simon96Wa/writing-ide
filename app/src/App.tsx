@@ -1434,10 +1434,10 @@ function App({
   const missingApiKeyMessage = assistantSettings.apiKey.trim()
     ? null
     : assistantSettingsState.status === 'locked'
-      ? 'Your Gemini key is locked. Open Settings to unlock it before using AI features.'
+      ? 'Gemini API key is locked.'
       : assistantSettingsState.hasLegacyKey
-        ? 'Open Settings to encrypt your existing Gemini key before using AI features.'
-        : 'No Gemini API key available. Open Settings to add or unlock one before sending chat requests.'
+        ? 'Gemini API key needs encryption.'
+        : 'No Gemini API key available.'
 
   useEffect(() => {
     const handleResize = () => {
@@ -3419,6 +3419,7 @@ function App({
                     <ChatPanel
                       mode={effectiveChatNavigationMode}
                       missingApiKeyMessage={missingApiKeyMessage}
+                      apiKeyActionLabel={assistantSettingsState.status === 'locked' ? 'Unlock' : assistantSettingsState.hasLegacyKey ? 'Secure key' : 'Add API Key'}
                       unavailableMessage={connectivityState.unavailableMessage}
                       isOverviewLoading={isChatOverviewLoading}
                       isThreadLoading={isSelectedThreadLoading}

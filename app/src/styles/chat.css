@@ -39,14 +39,16 @@
 
 .chat-setup-notice {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+  gap: 2px 12px;
   margin: 12px 20px 0;
+  padding: 6px 10px;
 }
 
 .chat-setup-notice .action-button {
   flex-shrink: 0;
+  margin-left: auto;
 }
 
 .chat-global-new-button svg,
@@ -1499,11 +1501,6 @@
 }
 
 @media (max-width: 900px) {
-  .chat-setup-notice {
-    flex-direction: column;
-    align-items: flex-start;
-  }
-
   .chat-message {
     max-width: 100%;
   }

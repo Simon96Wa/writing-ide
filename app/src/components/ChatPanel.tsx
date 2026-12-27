@@ -64,6 +64,7 @@ export type ImmediateSelection = WritingiAttachmentSnapshot | {
 type ChatPanelProps = {
   mode: ChatNavigationMode
   missingApiKeyMessage?: string | null
+  apiKeyActionLabel?: string
   unavailableMessage?: string | null
   isOverviewLoading?: boolean
   isThreadLoading?: boolean
@@ -330,9 +331,11 @@ const ChatMessageText = ({ onOpenSource }: { onOpenSource?: OpenChatSource }) =>
 
 const ChatSetupNotice = ({
   message,
+  actionLabel,
   onOpenSettings,
 }: {
   message: string
+  actionLabel: string
   onOpenSettings?: () => void
 }) => (
   <div className="chat-setup-notice panel-warning" data-testid="chat-setup-notice">
@@ -343,7 +346,7 @@ const ChatSetupNotice = ({
         className="action-button action-button--text"
         onClick={onOpenSettings}
       >
-        Add API Key
+        {actionLabel}
       </button>
     ) : null}
   </div>
@@ -1629,6 +1632,7 @@ const ChatStatusOverlay = ({
 export function ChatPanel({
   mode,
   missingApiKeyMessage = null,
+  apiKeyActionLabel = 'Add API Key',
   unavailableMessage = null,
   isOverviewLoading = false,
   isThreadLoading = false,
@@ -1840,6 +1844,7 @@ export function ChatPanel({
           {missingApiKeyMessage ? (
             <ChatSetupNotice
               message={missingApiKeyMessage}
+              actionLabel={apiKeyActionLabel}
               onOpenSettings={onOpenSettings}
             />
           ) : null}

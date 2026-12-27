@@ -426,6 +426,10 @@
   line-height: 1.5;
 }
 
+.settings-note--error {
+  color: #991b1b;
+}
+
 .settings-visibility-toggle {
   position: absolute;
   top: 50%;

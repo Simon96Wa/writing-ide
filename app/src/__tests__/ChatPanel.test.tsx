@@ -102,6 +102,7 @@ const renderChatPanel = ({
   isThreadLoading = false,
   warning = null,
   missingApiKeyMessage = null,
+  apiKeyActionLabel,
   unavailableMessage = null,
   onOpenSettings = vi.fn(),
   onOpenOverview = vi.fn(),
@@ -132,6 +133,7 @@ const renderChatPanel = ({
   isThreadLoading?: boolean
   warning?: string | null
   missingApiKeyMessage?: string | null
+  apiKeyActionLabel?: string
   unavailableMessage?: string | null
   onOpenSettings?: () => void
   onOpenOverview?: () => void
@@ -182,6 +184,7 @@ const renderChatPanel = ({
         <ChatPanel
           mode={mode}
         missingApiKeyMessage={missingApiKeyMessage}
+        apiKeyActionLabel={apiKeyActionLabel}
         unavailableMessage={unavailableMessage}
           isOverviewLoading={isOverviewLoading}
           isThreadLoading={isThreadLoading}
@@ -492,6 +495,15 @@ describe('ChatPanel', () => {
     expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled()
 
     await user.click(screen.getByRole('button', { name: 'Add API Key' }))
+    expect(onOpenSettings).toHaveBeenCalledTimes(1)
+  })
+
+  it('offers to unlock a locked API key', async () => {
+    const user = userEvent.setup()
+    const onOpenSettings = vi.fn()
+    renderChatPanel({ missingApiKeyMessage: 'Gemini API key is locked.', apiKeyActionLabel: 'Unlock', onOpenSettings })
+
+    await user.click(screen.getByRole('button', { name: 'Unlock' }))
     expect(onOpenSettings).toHaveBeenCalledTimes(1)
   })
 
