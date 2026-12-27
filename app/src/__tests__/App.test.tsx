@@ -1493,7 +1493,7 @@ describe('App composition seam', () => {
     readFile.mockRejectedValue(new Error('permission lost'))
     await act(async () => { await explorerPanelMock.mock.lastCall?.[0].onOpenFile(file) })
     expect(editorPanelMock.mock.lastCall?.[0].openTabs[0].content).toBe('Picker update')
-    expect(editorPanelMock.mock.lastCall?.[0].tabWarning).toMatch(/could not reload/i)
+    expect(editorPanelMock.mock.lastCall?.[0].tabWarnings[file.id]).toMatch(/could not reload/i)
   })
 
   it('preserves edits made during a reload and pauses automatic saving', async () => {
@@ -1516,7 +1516,7 @@ describe('App composition seam', () => {
     expect(writeFile).not.toHaveBeenCalled()
     await act(async () => { finishRead('External edit'); await reopening })
     expect(editorPanelMock.mock.lastCall?.[0].openTabs[0]).toMatchObject({ content: 'Local edit', isDirty: true })
-    expect(editorPanelMock.mock.lastCall?.[0].tabWarning).toMatch(/automatic saving is paused/i)
+    expect(editorPanelMock.mock.lastCall?.[0].tabWarnings[file.id]).toMatch(/automatic saving is paused/i)
     expect(editorPanelMock.mock.lastCall?.[0].tabSaveStates[file.id]).toBe('paused')
     act(() => editorPanelMock.mock.lastCall?.[0].onContentChange(file.id, 'More local edits'))
     await new Promise((resolve) => setTimeout(resolve, 1100))
@@ -1524,7 +1524,7 @@ describe('App composition seam', () => {
     await act(async () => { await editorPanelMock.mock.lastCall?.[0].onSaveTab(file.id) })
     expect(writeFile).toHaveBeenCalledWith(file.id, 'More local edits')
     expect(editorPanelMock.mock.lastCall?.[0].tabSaveStates[file.id]).toBe('saved')
-    expect(editorPanelMock.mock.lastCall?.[0].tabWarning).toBeNull()
+    expect(editorPanelMock.mock.lastCall?.[0].tabWarnings[file.id]).toBeUndefined()
   })
 
   it('reloads changed PDFs but keeps the viewer file for identical bytes', async () => {
@@ -1551,7 +1551,7 @@ describe('App composition seam', () => {
     await act(async () => { await explorerPanelMock.mock.lastCall?.[0].onOpenFile(node) })
     expect(editorPanelMock.mock.lastCall?.[0].openTabs[0]).toMatchObject({ pdfFile: changed, isDirty: true })
     expect(workspaceFileAccess.readBinaryFile).toHaveBeenCalledTimes(3)
-    expect(editorPanelMock.mock.lastCall?.[0].tabWarning).toMatch(/unsaved changes/i)
+    expect(editorPanelMock.mock.lastCall?.[0].tabWarnings[node.id]).toMatch(/unsaved changes/i)
   })
 
   it('keeps a locked former preview tab when another file opens in preview mode', async () => {
@@ -1852,5 +1852,58 @@ describe('App composition seam', () => {
         }),
       ]),
     }))
+  })
+
+  it('reveals the edited document after Help without rescanning or reading it again', async () => {
+    const restoreWorkspaces = vi.fn(async () => ({ workspaces: [createSnapshot()] }))
+    const { workspaceFileAccess, readFile } = createWorkspaceAccess({ restoreWorkspaces })
+    workspaceFileAccess.writeFile = vi.fn(async () => undefined)
+    localStorage.setItem(OPEN_TABS_KEY, JSON.stringify([{ id: 'project/draft.md', name: 'draft.md', isPinned: true }]))
+    const user = userEvent.setup()
+    render(<App workspaceFileAccess={workspaceFileAccess} sampleWorkspaceEnabled />)
+    const activeDocument = screen.getByLabelText('Editor active document')
+    await waitFor(() => expect(activeDocument).toHaveTextContent('draft.md'))
+    await user.click(screen.getByRole('button', { name: 'Edit active document' }))
+    const help = screen.getByRole('button', { name: 'Open example project' })
+    await user.click(help)
+    await waitFor(() => expect(activeDocument).toHaveTextContent('GettingStarted.md'))
+    await waitFor(() => expect(workspaceFileAccess.writeFile).toHaveBeenCalledWith('project/draft.md', 'First draft revised'), { timeout: 3000 })
+    await user.click(help)
+    expect(activeDocument).toHaveTextContent('draft.md')
+    expect(editorPanelMock.mock.lastCall?.[0].openTabs[0]).toMatchObject({ content: 'First draft revised', isDirty: false })
+    expect(restoreWorkspaces).toHaveBeenCalledTimes(1)
+    expect(readFile).toHaveBeenCalledTimes(1)
+  })
+
+  it.each(['file', 'directory'] as const)('adds a %s selected from the example project to the restored Explorer', async (kind) => {
+    const { workspaceFileAccess } = createWorkspaceAccess()
+    const existingFile = { id: 'existing.md', name: 'existing.md', kind: 'file' as const }
+    const newFile = { id: 'new.md', name: 'new.md', kind: 'file' as const }
+    const newDirectory = { id: 'new-directory', name: 'new-directory', kind: 'directory' as const, children: [] }
+    workspaceFileAccess.restoreFileEntries = vi.fn(async () => [existingFile])
+    workspaceFileAccess.pickFile = vi.fn(async () => ({ file: newFile, isExisting: false }))
+    workspaceFileAccess.pickAdditionalWorkspace = vi.fn(async () => ({ directoryName: newDirectory.name, tree: newDirectory }))
+    const user = userEvent.setup()
+
+    render(<App workspaceFileAccess={workspaceFileAccess} sampleWorkspaceEnabled />)
+    await waitFor(() => expect(explorerPanelMock.mock.lastCall?.[0].workspaceMode).toBe('real'))
+    await user.click(screen.getByRole('button', { name: 'Open example project' }))
+    await waitFor(() => expect(explorerPanelMock.mock.lastCall?.[0].workspaceMode).toBe('sample'))
+
+    act(() => {
+      const explorer = explorerPanelMock.mock.lastCall?.[0]
+      if (kind === 'file') explorer.onPickFile()
+      else explorer.onPickFolder()
+    })
+
+    await waitFor(() => {
+      const explorer = explorerPanelMock.mock.lastCall?.[0]
+      expect(explorer.workspaceMode).toBe('real')
+      const tree = JSON.stringify(explorer.tree)
+      expect(tree).toContain('existing.md')
+      expect(tree).toContain('project/draft.md')
+      expect(tree).toContain(kind === 'file' ? 'new.md' : 'new-directory')
+      expect(tree).not.toContain('sample://workspace')
+    })
   })
 })

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import 'pdfjs-dist/web/pdf_viewer.css'
 import type { AnnotationEditorUIManager, PDFDocumentProxy } from 'pdfjs-dist'
 import type { EventBus, PDFFindController, PDFLinkService, PDFViewer } from 'pdfjs-dist/web/pdf_viewer.mjs'
@@ -10,10 +10,12 @@ import type { BubbleAction } from '../settings/prompt-config'
 import { loadPdfJs, loadPdfViewer } from '../utils/pdfjs'
 import { evaluatePdfPermissions, type PdfReaderPermissions } from '../utils/pdf-permissions'
 import { FloatingPopover } from './FloatingPopover'
+import { EditorNotice } from './EditorNotice'
 import type { FloatingPopoverRect } from './floatingPopoverPosition'
 
 type PdfViewerTabProps = {
   tab: OpenTab
+  notices?: ReactNode
   isActive: boolean
   isReadOnly?: boolean
   onPdfMutation?: (serializePdf: () => Promise<Uint8Array>) => void
@@ -215,7 +217,7 @@ function getHighlightText(annotation: PdfHighlightAnnotation) {
 type PdfSelectionSnapshot = {
   passages?: PdfPassage[]
   text: string
-  anchorRect: FloatingPopoverRect
+  anchorRect: FloatingPopoverRect | null
 }
 
 type PdfSelectionMenuAction = {
@@ -571,6 +573,7 @@ function PdfSelectionMenu({
  */
 export function PdfViewerTab({
   tab,
+  notices,
   isActive,
   isReadOnly = false,
   onPdfMutation,
@@ -683,7 +686,6 @@ export function PdfViewerTab({
       || handledCitationNavigationRef.current === citationNavigation.requestId) return undefined
     handledCitationNavigationRef.current = citationNavigation.requestId
     const { excerpt, pageNumber } = citationNavigation
-    setCitationSearchNotice(null)
     isFindOpenRef.current = true
     setIsFindOpen(true)
     setFindQuery(excerpt)
@@ -855,12 +857,22 @@ export function PdfViewerTab({
     return () => window.cancelAnimationFrame(frameId)
   }, [capturePdfSelection, dismissPdfSelectionMenu, isActive, isAiFeaturesEnabled, readerPermissions?.canCopy])
 
+  const hasPdfSelection = pdfSelection !== null
   useEffect(() => {
-    if (!pdfSelection) return undefined
+    if (!hasPdfSelection) return undefined
     const reader = readerRef.current
-    // PDF.js changes text-layer DOM as part of its native selection and copy
-    // handling. A DOM mutation is therefore not evidence that this snapshot's
-    // geometry moved; only viewport changes below invalidate its anchor.
+    const repositionMenu = () => {
+      const selection = window.getSelection()
+      if (!reader || !selection?.rangeCount || !reader.contains(selection.anchorNode)) {
+        dismissPdfSelectionMenu()
+        return
+      }
+      const rect = selection.getRangeAt(0).getBoundingClientRect()
+      const viewport = reader.getBoundingClientRect()
+      const visible = rect.bottom > viewport.top && rect.top < viewport.bottom
+        && rect.right > viewport.left && rect.left < viewport.right
+      setPdfSelection(current => current && { ...current, anchorRect: visible ? rect : null })
+    }
     let readerSize = reader
       ? { width: reader.clientWidth, height: reader.clientHeight }
       : null
@@ -875,14 +887,14 @@ export function PdfViewerTab({
           readerSize = nextSize
         })
     if (resizeObserver && reader) resizeObserver.observe(reader)
-    reader?.addEventListener('scroll', dismissPdfSelectionMenu)
+    reader?.addEventListener('scroll', repositionMenu)
     window.addEventListener('resize', dismissPdfSelectionMenu)
     return () => {
       resizeObserver?.disconnect()
-      reader?.removeEventListener('scroll', dismissPdfSelectionMenu)
+      reader?.removeEventListener('scroll', repositionMenu)
       window.removeEventListener('resize', dismissPdfSelectionMenu)
     }
-  }, [dismissPdfSelectionMenu, pdfSelection])
+  }, [dismissPdfSelectionMenu, hasPdfSelection])
 
   const applyPageWidthFit = useCallback(() => {
     const viewer = viewerRef.current
@@ -1893,7 +1905,6 @@ export function PdfViewerTab({
   ] : []
 
   return <div ref={surfaceRef} className={`pdf-viewer-surface${isActive ? ' is-active' : ' is-hidden'}`} aria-hidden={!isActive}>
-    {citationSearchNotice ? <div role="status" className="panel-warning">{citationSearchNotice}</div> : null}
     <div className="pdf-viewer-toolbar" role="toolbar" aria-label="PDF reader controls">
       <div className="pdf-viewer-toolbar-controls">
         <button type="button" className={`editor-toolbar-button pdf-toolbar-find${isFindOpen ? ' is-active' : ''}`} aria-label="Find in PDF" aria-pressed={isFindOpen} data-tooltip={isFindOpen ? 'Close Find' : 'Find in PDF'} onClick={() => isFindOpen ? closeFind() : openFind()}>
@@ -2040,7 +2051,9 @@ export function PdfViewerTab({
         </button>
       </div>
     </div>
-    {pdfSelection && pdfSelectionActions.length ? (
+    {notices}
+    {citationSearchNotice ? <EditorNotice key={citationSearchNotice} message={citationSearchNotice} onDismiss={() => setCitationSearchNotice(null)} /> : null}
+    {pdfSelection?.anchorRect && pdfSelectionActions.length ? (
       <PdfSelectionMenu anchorRect={pdfSelection.anchorRect} actions={pdfSelectionActions} />
     ) : null}
     {/* Legacy find bar retained here temporarily for reference.

@@ -362,6 +362,31 @@ describe('ExplorerPanel adapter', () => {
     expect(getTreeRow(expectedName).querySelector(`.tree-file-icon-${icon === 'folder' ? 'folder-open' : icon}`)).toBeInTheDocument()
   })
 
+  it('shows section empty states during onboarding and in a populated workspace', () => {
+    const onPickFile = vi.fn()
+    const onPickFolder = vi.fn()
+    const { props, rerender } = renderExplorer({ tree: null, onPickFile, onPickFolder })
+
+    expect(screen.getByRole('button', { name: 'Favorites' })).toHaveAttribute('aria-expanded', 'false')
+    fireEvent.click(screen.getByRole('button', { name: 'Favorites' }))
+    expect(screen.getByText('No favorites yet.')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Open a file' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Open a directory' }))
+    expect(onPickFile).toHaveBeenCalledTimes(1)
+    expect(onPickFolder).toHaveBeenCalledTimes(1)
+
+    const tree = deriveExplorerTree(createExplorerWorkingSet({ directories: [project] }))
+    rerender(<ExplorerPanel {...props} tree={tree} directoryIds={[project.id]} />)
+    expect(screen.getByRole('button', { name: 'Open a file' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Open a directory' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Open a file' }))
+    expect(onPickFile).toHaveBeenCalledTimes(2)
+
+    rerender(<ExplorerPanel {...props} tree={tree} workspaceMode="sample" directoryIds={[project.id]} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Open a directory' }))
+    expect(onPickFolder).toHaveBeenCalledTimes(2)
+  })
+
   it('renders and invokes a representative Favorite shortcut', () => {
     const favorite = project.children[0] as FileNode
     const onOpenFavorite = vi.fn()

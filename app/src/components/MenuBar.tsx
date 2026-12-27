@@ -110,6 +110,7 @@ export function MenuBar({
           type="button"
           className={`menu-icon ${isHelpActive ? 'is-active' : ''}`}
           aria-label="Open example project"
+          aria-pressed={isHelpActive}
           data-tooltip="Onboarding & Help"
           data-tooltip-placement="right"
           onClick={onOpenHelp}

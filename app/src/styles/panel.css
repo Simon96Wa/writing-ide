@@ -1,5 +1,6 @@
 /* Panel Group */
 .panel-group {
+  --panel-handle-width: 1px;
   height: 100%;
   min-height: 520px;
   min-width: 960px;
@@ -307,8 +308,8 @@
 }
 
 .panel-handle {
-  width: 1px;
-  min-width: 1px;
+  width: var(--panel-handle-width);
+  min-width: var(--panel-handle-width);
   display: flex;
   align-items: center;
   justify-content: center;

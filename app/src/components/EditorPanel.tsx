@@ -20,6 +20,7 @@ import { isExplorerFavoriteEligible } from '../utils/explorer-semantic-model'
 import { PromptBuilder } from './PromptBuilder'
 import type { PrioritizedPdfHighlight } from '../types/chat'
 import { PdfViewerTab } from './PdfViewerTab'
+import { EditorNotice } from './EditorNotice'
 import { FloatingPopover } from './FloatingPopover'
 import type { AssistantModelOption } from '../assistant/model-catalog'
 import { GeminiModelPicker } from './GeminiModelPicker'
@@ -59,6 +60,7 @@ import {
 
 type TabEditorProps = {
   tab: OpenTab
+  notices?: ReactNode
   isActive: boolean
   isReadOnly: boolean
   isAiFeaturesEnabled: boolean
@@ -1407,6 +1409,7 @@ const joinAdjacentLists = Extension.create({
 
 const TabEditor = ({
   tab,
+  notices,
   isActive,
   isReadOnly,
   isAiFeaturesEnabled,
@@ -1959,6 +1962,7 @@ const TabEditor = ({
 
   const shouldShowAiBubbleMenu = useCallback(({ state }: { state: EditorState }) => (
     isActive
+    && isAiFeaturesEnabled
     && !isReadOnly
     && Boolean(editor?.isEditable)
     // Node selections (notably a horizontal rule selected for deletion) are
@@ -1966,7 +1970,20 @@ const TabEditor = ({
     && hasAiBubbleMenuTextSelection(state)
     && ![...getLockedRanges(state), ...Object.values(getSuggestionRanges(state))]
       .some((range) => state.selection.from < range.to && state.selection.to > range.from)
-  ), [editor, isActive, isReadOnly, lockedRanges, suggestionState.suggestions])
+  ), [editor, isActive, isAiFeaturesEnabled, isReadOnly, lockedRanges, suggestionState.suggestions])
+
+  useEffect(() => {
+    if (!editor || editor.isDestroyed) return undefined
+    // Keep the plugin mounted and re-evaluate the existing selection when its
+    // availability changes; updating BubbleMenu options alone does not do so.
+    const frame = requestAnimationFrame(() => {
+      if (editor.isDestroyed) return
+      const show = shouldShowAiBubbleMenu({ state: editor.state })
+      editor.view.dispatch(editor.state.tr.setMeta('editorAiBubbleMenu', show ? 'show' : 'hide'))
+      if (show) editor.view.dispatch(editor.state.tr.setMeta('editorAiBubbleMenu', 'updatePosition'))
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [editor, shouldShowAiBubbleMenu])
 
   useLayoutEffect(() => {
     correctShortcutRef.current = editor
@@ -2318,6 +2335,7 @@ const TabEditor = ({
         saveStatus={saveStatus}
         onRetrySave={onRetrySave}
       />
+      {notices}
     <div
       ref={surfaceRef}
       className={`editor-surface ${isActive ? 'is-active' : 'is-hidden'}`}
@@ -2358,9 +2376,10 @@ const TabEditor = ({
           </div>
         )
       })}
-      {isAiFeaturesEnabled && (onRunAiBubbleCommand || onAddSelectionToChat) ? (
+      {onRunAiBubbleCommand || onAddSelectionToChat ? (
         <BubbleMenu
           editor={editor}
+          pluginKey="editorAiBubbleMenu"
           className={`editor-ai-bubble-menu${selectionHasReservedRange ? ' is-reserved' : ''}`}
           shouldShow={shouldShowAiBubbleMenu}
           options={{ shift: { crossAxis: true, padding: 8 } }}
@@ -2475,7 +2494,7 @@ const TabEditor = ({
             >
               Reject (R)
             </button>
-            <div className="suggestion-hover-navigation" role="group" aria-label="Suggestion navigation">
+            {(suggestionNavigation.hasPrevious || suggestionNavigation.hasNext) && <div className="suggestion-hover-navigation" role="group" aria-label="Suggestion navigation">
               <span data-tooltip="Previous suggestion (Shift + Left / Up)">
                 <button
                   type="button"
@@ -2498,7 +2517,7 @@ const TabEditor = ({
                   <span className="suggestion-hover-navigation-icon suggestion-hover-navigation-icon--next" aria-hidden="true" />
                 </button>
               </span>
-            </div>
+            </div>}
           </div>
         </div>
       ) : null}
@@ -2531,8 +2550,8 @@ type EditorPanelProps = {
   isInitialWorkspaceRestorePending?: boolean
   isReadOnly?: boolean
   readOnlyNotice?: string | null
-  tabWarning: string | null
-  pdfWarning: string | null
+  tabWarnings?: Record<string, string>
+  onDismissTabWarning?: (tabId: string) => void
   panelSize: number
   closeConfirmState?: CloseConfirmState | null
   closeConfirmTab?: OpenTab | null
@@ -2647,8 +2666,8 @@ export function EditorPanel({
   isInitialWorkspaceRestorePending = false,
   isReadOnly = false,
   readOnlyNotice = null,
-  tabWarning,
-  pdfWarning,
+  tabWarnings,
+  onDismissTabWarning,
   panelSize,
   closeConfirmState = null,
   closeConfirmTab = null,
@@ -2716,6 +2735,8 @@ export function EditorPanel({
   const [leftActiveTabId, setLeftActiveTabId] = useState<string | null>(initialSplit?.leftActiveTabId ?? activeTabId)
   const [rightActiveTabId, setRightActiveTabId] = useState<string | null>(initialSplit?.rightActiveTabId ?? null)
   const [splitWidth, setSplitWidth] = useState(initialSplit?.leftWidth ?? 50)
+  const leftWidth = `calc((100% - var(--panel-handle-width)) * ${splitWidth / 100})`
+  const rightWidth = `calc((100% - var(--panel-handle-width)) * ${(100 - splitWidth) / 100})`
   const [savedSplitWidth, setSavedSplitWidth] = useState(initialSplit?.leftWidth ?? 50)
   const previousPersistenceScope = useRef(persistSplitLayout)
   const hasChat = Boolean(chatView)
@@ -2800,7 +2821,7 @@ export function EditorPanel({
       previousPersistenceScope.current = persistSplitLayout
       const restored = persistSplitLayout ? loadEditorSplit() : null
       setTabOrder(restored?.tabOrder?.map((id) => restoredDocumentIds?.[id] ?? id) ?? [])
-      setRightTabIds(restored?.rightTabIds.map((id) => restoredDocumentIds?.[id] ?? id) ?? [])
+      setRightTabIds(restored?.rightTabIds.map((id) => restoredDocumentIds?.[id] ?? id) ?? (hasChat ? [chatTab.id] : []))
       setLeftActiveTabId(restored?.leftActiveTabId ? restoredDocumentIds?.[restored.leftActiveTabId] ?? restored.leftActiveTabId : activeTabId)
       setRightActiveTabId(restored?.rightActiveTabId ? restoredDocumentIds?.[restored.rightActiveTabId] ?? restored.rightActiveTabId : null)
       setSplitWidth(restored?.leftWidth ?? 50)
@@ -2997,6 +3018,8 @@ export function EditorPanel({
     ]
     : []
 
+
+
   return (
     <section
       ref={panelRef}
@@ -3045,10 +3068,8 @@ export function EditorPanel({
               role="tablist"
               aria-label={split ? (groupIndex === 0 ? 'Left group tabs' : 'Right group tabs') : 'Open tabs'}
               style={split ? {
-                flex: groupIndex === 0
-                  ? `0 0 calc(${splitWidth}% - ${5 * splitWidth / 100}px)`
-                  : `0 0 calc(${100 - splitWidth}% - ${5 * (100 - splitWidth) / 100}px)`,
-                marginLeft: groupIndex === 1 ? 5 : undefined,
+                flex: `0 0 ${groupIndex === 0 ? leftWidth : rightWidth}`,
+                marginLeft: groupIndex === 1 ? 'var(--panel-handle-width)' : undefined,
               } : undefined}
               {...dropTarget(groupIndex === 0 ? 'left' : 'right')}
             >
@@ -3122,21 +3143,6 @@ export function EditorPanel({
         </div>
       </div>
       <div className="panel-body panel-body--editor">
-        {tabWarning ? (
-          <div className="panel-warning" role="status">
-            {tabWarning}
-          </div>
-        ) : null}
-        {pdfWarning ? (
-          <div className="panel-warning" role="status">
-            {pdfWarning}
-          </div>
-        ) : null}
-        {readOnlyNotice ? (
-          <div className="panel-message" role="status">
-            {readOnlyNotice}
-          </div>
-        ) : null}
         <div className={`editor-stack${split ? ' editor-stack--split' : ''}`}>
           {isInitialWorkspaceRestorePending ? (
             <div
@@ -3156,6 +3162,11 @@ export function EditorPanel({
           ) : openTabs.length ? (
             <>
               {views.map((tab) => {
+                const warning = tabWarnings?.[tab.id]
+                const notices = warning || readOnlyNotice ? <>
+                  {warning ? <EditorNotice key={warning} message={warning} onDismiss={() => onDismissTabWarning?.(tab.id)} /> : null}
+                  {readOnlyNotice && readOnlyNotice !== warning ? <EditorNotice key={readOnlyNotice} message={readOnlyNotice} /> : null}
+                </> : null
                 const isRight = rightTabIds.includes(tab.id)
                 const isVisible = split ? tab.id === (isRight ? selectedRight : selectedLeft) : tab.id === selectedTabId
                 return (
@@ -3164,10 +3175,9 @@ export function EditorPanel({
                   className={`editor-view-slot${tab.kind === 'pdf' || tab === chatTab ? ' editor-view-slot--full' : ''}`}
                   hidden={!isVisible}
                   style={split ? {
-                    left: isRight ? `calc(${splitWidth}% + ${5 * (100 - splitWidth) / 100}px)` : 0,
-                    width: isRight
-                      ? `calc(${100 - splitWidth}% - ${5 * (100 - splitWidth) / 100}px)`
-                      : `calc(${splitWidth}% - ${5 * splitWidth / 100}px)`,
+                    left: isRight ? `calc(${leftWidth} + var(--panel-handle-width))` : 0,
+                    right: isRight ? 0 : undefined,
+                    width: isRight ? undefined : leftWidth,
                   } : undefined}
                   onFocusCapture={() => { if (tab.id !== activeTabId) onSelectTab(tab.id) }}
                   onPointerDownCapture={() => { if (tab.id !== activeTabId) onSelectTab(tab.id) }}
@@ -3179,6 +3189,7 @@ export function EditorPanel({
                   : tab.kind === 'pdf'
                   ? <PdfViewerTab
                       tab={tab}
+                      notices={notices}
                       isActive={isVisible}
                       isReadOnly={isReadOnly}
                       onPdfMutation={(serializePdf) => onPdfMutation?.(tab.id, serializePdf)}
@@ -3201,6 +3212,7 @@ export function EditorPanel({
                   : (
                       <TabEditor
                         tab={tab}
+                        notices={notices}
                         isActive={isVisible}
                         isReadOnly={isReadOnly}
                         isAiFeaturesEnabled={isAiFeaturesEnabled}
@@ -3228,10 +3240,10 @@ export function EditorPanel({
               )})}
             </>
           ) : (
-            <div className="panel-empty">
+            <><div className="panel-empty">
               Open a file from the explorer to start writing. Tabs and
               history will live here.
-            </div>
+            </div></>
           )}
         </div>
         {tabContextMenu ? (

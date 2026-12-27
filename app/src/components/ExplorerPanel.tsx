@@ -78,9 +78,17 @@ const ExplorerIcon = ({ children, className }: { children: ReactNode; className?
   </svg>
 )
 
-const PlusIcon = () => (
-  <ExplorerIcon className="explorer-plus-icon">
-    <path d="M10 4.5v11M4.5 10h11" fill="none" stroke="currentColor" strokeLinecap="round" strokeWidth="1.5" />
+const OpenFileIcon = () => (
+  <ExplorerIcon>
+    <path d="M11.5 3.5H6a1.5 1.5 0 0 0-1.5 1.5v10A1.5 1.5 0 0 0 6 16.5h8A1.5 1.5 0 0 0 15.5 15V7.5zM11.5 3.5v4h4" fill="none" stroke="currentColor" strokeLinejoin="round" strokeWidth="1.4" />
+    <path d="M7 11.5h6m-2-2 2 2-2 2" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.4" />
+  </ExplorerIcon>
+)
+
+const OpenFolderIcon = () => (
+  <ExplorerIcon>
+    <path d="M3 14.75V6.5a1.5 1.5 0 0 1 1.5-1.5h3l1.25 1.5h5.75A1.5 1.5 0 0 1 16 8v1" fill="none" stroke="currentColor" strokeLinejoin="round" strokeWidth="1.4" />
+    <path d="M3 14.75 5 9h12l-2 5.75A1.75 1.75 0 0 1 13.35 16H4a1 1 0 0 1-1-1.25Z" fill="none" stroke="currentColor" strokeLinejoin="round" strokeWidth="1.4" />
   </ExplorerIcon>
 )
 
@@ -129,13 +137,13 @@ type ExplorerSectionState = {
   directories: boolean
 }
 
-const defaultExplorerSectionState = (): ExplorerSectionState => ({
-  favorites: true,
+const defaultExplorerSectionState = (hasFavorites = false): ExplorerSectionState => ({
+  favorites: hasFavorites,
   files: true,
   directories: true,
 })
 
-export const loadExplorerSectionState = (): ExplorerSectionState => {
+export const loadExplorerSectionState = (hasFavorites = false): ExplorerSectionState => {
   try {
     const parsed: unknown = JSON.parse(localStorage.getItem(EXPLORER_SECTION_STATE_KEY) ?? '')
     if (
@@ -143,18 +151,18 @@ export const loadExplorerSectionState = (): ExplorerSectionState => {
       || typeof (parsed as Partial<ExplorerSectionState>).files !== 'boolean'
       || typeof (parsed as Partial<ExplorerSectionState>).directories !== 'boolean'
     ) {
-      return defaultExplorerSectionState()
+      return defaultExplorerSectionState(hasFavorites)
     }
 
     return {
       favorites: typeof (parsed as Partial<ExplorerSectionState>).favorites === 'boolean'
         ? (parsed as ExplorerSectionState).favorites
-        : true,
+        : hasFavorites,
       files: (parsed as ExplorerSectionState).files,
       directories: (parsed as ExplorerSectionState).directories,
     }
   } catch {
-    return defaultExplorerSectionState()
+    return defaultExplorerSectionState(hasFavorites)
   }
 }
 
@@ -388,7 +396,7 @@ export function ExplorerPanel({
   const [expandedItems, setExpandedItems] = useState<string[]>(() =>
     tree ? loadOpenFolders(getExpansionStorageKey(tree)) ?? defaultExpandedItems(tree) : [],
   )
-  const [sectionState, setSectionState] = useState<ExplorerSectionState>(loadExplorerSectionState)
+  const [sectionState, setSectionState] = useState<ExplorerSectionState>(() => loadExplorerSectionState(favorites.length > 0))
   const [searchQuery, setSearchQuery] = useState('')
   const [pendingSearchFocusItemId, setPendingSearchFocusItemId] = useState<string | null>(null)
   const expandedWorkspaceKeyRef = useRef<string | null>(tree ? getExpansionStorageKey(tree) : null)
@@ -1371,10 +1379,24 @@ export function ExplorerPanel({
                 </button>
               ))}
             </div>
-          ) : null}
+          ) : <div className="explorer-section__empty">No favorites yet.</div>}
         </div>
       ) : null}
     </section>
+  )
+  const renderEmptyPicker = (isFilesSection: boolean) => (
+    <div className="explorer-section__empty-picker">
+      <button
+        type="button"
+        className="action-button"
+        disabled={status === 'loading'}
+        onClick={isFilesSection ? onPickFile : onPickFolder}
+      >
+        {isFilesSection ? <OpenFileIcon /> : <OpenFolderIcon />}
+        {isFilesSection ? 'Open a file' : 'Open a directory'}
+      </button>
+      <span>{isFilesSection ? 'PDF or Markdown from your computer' : 'Choose a folder from your computer'}</span>
+    </div>
   )
 
   if (isInitialWorkspaceRestorePending) {
@@ -1434,7 +1456,7 @@ export function ExplorerPanel({
             const label = isFilesSection ? 'Files' : 'Directories'
             const pickerLabel = isFilesSection ? 'Open file' : 'Open directory'
             return (
-              <div className={`explorer-section explorer-section--${section}`} key={section}>
+              <div className={`explorer-section explorer-section--${section}${sectionState[section] ? ' explorer-section--expanded' : ' explorer-section--collapsed'}`} key={section}>
                 <div className="explorer-section__header">
                   <button
                     type="button"
@@ -1460,13 +1482,15 @@ export function ExplorerPanel({
                     disabled={status === 'loading'}
                     onClick={isFilesSection ? onPickFile : onPickFolder}
                   >
-                    <PlusIcon />
+                    {isFilesSection ? <OpenFileIcon /> : <OpenFolderIcon />}
                   </button>
+                </div>
+                <div className="explorer-section__content">
+                  {sectionState[section] ? renderEmptyPicker(isFilesSection) : null}
                 </div>
               </div>
             )
           })}
-          <div className="panel-empty">Open a Directory or file from your computer to start writing.</div>
           <div className="panel-empty-actions">
             <button
               type="button"
@@ -1543,7 +1567,7 @@ export function ExplorerPanel({
               else onPickFolder()
             }}
           >
-            <PlusIcon />
+            {isFilesSection ? <OpenFileIcon /> : <OpenFolderIcon />}
           </button>
         </div>
         <div
@@ -1552,6 +1576,9 @@ export function ExplorerPanel({
         >
           {isExpanded ? (
             <>
+              {workspaceMode === 'sample' || !mergedTreeData?.items[itemId]?.children?.length
+                ? renderEmptyPicker(isFilesSection)
+                : null}
               <Tree
                 ref={isFilesSection ? filesTreeRef : directoriesTreeRef}
                 treeId={treeId}

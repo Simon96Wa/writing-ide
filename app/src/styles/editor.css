@@ -77,8 +77,6 @@
 
 .editor-split-handle {
   pointer-events: auto;
-  width: 3px;
-  min-width: 3px;
 }
 
 .editor-view-slot {
@@ -249,6 +247,43 @@
   position: relative;
   overflow: hidden;
   padding: 0;
+}
+
+.editor-notice {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 12px 16px 8px;
+  padding: 6px 10px;
+}
+
+.editor-notice span {
+  min-width: 0;
+}
+
+.editor-notice-dismiss {
+  flex: 0 0 auto;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.editor-notice-dismiss:hover {
+  background: rgba(122, 63, 15, 0.08);
+}
+
+.editor-notice-dismiss:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
 }
 
 .editor-toolbar-shell {
