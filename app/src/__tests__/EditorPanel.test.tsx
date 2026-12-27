@@ -685,6 +685,7 @@ const selectEditorText = (textbox: HTMLElement, text: string) => {
 describe('EditorPanel AI Bubble Menu', () => {
   afterEach(() => {
     cleanup()
+    suggestionStore.reset()
   })
 
   it('shows the menu for an existing selection when AI features are enabled', async () => {

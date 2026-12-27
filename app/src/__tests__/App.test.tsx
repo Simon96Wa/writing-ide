@@ -1786,6 +1786,7 @@ describe('App composition seam', () => {
     const user = userEvent.setup()
 
     render(<App />)
+    await waitFor(() => expect(screen.getByTestId('panel-explorer')).toHaveAttribute('aria-busy', 'false'))
 
     const workspace = screen.getByRole('main')
     expect(workspace).toHaveAttribute('data-responsive-mode', 'single-panel')
