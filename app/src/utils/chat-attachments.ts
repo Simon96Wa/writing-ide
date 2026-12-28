@@ -373,10 +373,3 @@ export const getWritingiAttachmentDocumentName = (
 ): string => snapshot.source.kind === 'editor-selection'
   ? snapshot.label.replace(/^Selection from /, '')
   : snapshot.label
-
-export const getPendingWritingiAttachmentCharacters = (
-  attachments: readonly PendingWritingiAttachment[],
-): number => attachments.reduce(
-  (total, attachment) => total + (attachment.status === 'ready' ? attachment.snapshot.text.length : 0),
-  0,
-)

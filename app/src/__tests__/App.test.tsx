@@ -382,16 +382,6 @@ describe('App composition seam', () => {
     await waitFor(() => expect(screen.getByRole('status', { name: 'Prompt save status' })).toHaveTextContent('Saved'))
     expect((await runtimeOptions.current.getRequestBody()).editPrompt).toBe('Use clear prose.')
 
-    expect(screen.getByRole('spinbutton', { name: 'Attachment character budget' })).toHaveValue(180000)
-    fireEvent.change(screen.getByRole('spinbutton', { name: 'Attachment character budget' }), { target: { value: '12' } })
-    await waitFor(() => expect(screen.getByRole('status', { name: 'Prompt save status' })).toHaveTextContent('Saved'))
-    expect((await runtimeOptions.current.getRequestBody()).attachmentBudget).toBe(12)
-    act(() => editorPanelMock.mock.lastCall?.[0].onAddSelectionToChat({
-      documentId: 'project/draft.md', documentName: 'draft.md', text: 'This exceeds twelve characters.',
-    }))
-    expect(chatPanelMock.mock.lastCall?.[0].attachmentBlockMessage).toContain('12 attachment character limit')
-    expect(chatPanelMock.mock.lastCall?.[0].onBeforeSend('Review this')).toBe(false)
-
     view.unmount()
     render(<App workspaceFileAccess={workspaceFileAccess} />)
     await user.click(screen.getByRole('button', { name: 'Prompt Builder' }))
@@ -403,9 +393,6 @@ describe('App composition seam', () => {
     await waitFor(() => expect(promptConfigStore.getState().active.editPrompt).toBe(DEFAULT_PROMPT_CONFIG.editPrompt))
     await user.click(screen.getByRole('button', { name: /^Correct/ }))
     expect(screen.getByRole('textbox', { name: 'Correct task prompt' })).toHaveValue('Fix spelling only.')
-    expect(screen.getByRole('spinbutton', { name: 'Attachment character budget' })).toHaveValue(12)
-    promptConfigStore.editAttachmentBudget('180000')
-    await promptConfigStore.saveNow()
   }, 10_000)
 
   it('exchanges the active Builder configuration and resets a pending edit across Chat, Bubble, and Composer', async () => {
@@ -708,19 +695,6 @@ describe('App composition seam', () => {
     act(() => chatPanelMock.mock.lastCall?.[0].onImmediateSelectionHandled())
 
     expect(chatPanelMock.mock.lastCall?.[0].pendingAttachments).toEqual([])
-    promptConfigStore.editAttachmentBudget('3')
-    await promptConfigStore.saveNow()
-    await act(async () => {
-      await editorPanelMock.mock.lastCall?.[0].onSendBubbleActionToChat(action.id, {
-        documentId: 'project/draft.md', documentName: 'draft.md', text: 'Too long.',
-      })
-    })
-    expect(chatPanelMock.mock.lastCall?.[0].immediateSelection).toBeNull()
-    expect(chatPanelMock.mock.lastCall?.[0].pendingAttachments).toEqual([])
-    expect(chatPanelMock.mock.lastCall?.[0].warning).toContain('3 character limit')
-    expect(suggestionStore.getState().suggestions).toEqual([])
-    promptConfigStore.editAttachmentBudget('180000')
-    await promptConfigStore.saveNow()
     promptConfigStore.removeBubbleAction(action.id)
     await promptConfigStore.saveNow()
   })
@@ -764,17 +738,6 @@ describe('App composition seam', () => {
     expect(workspaceFileAccess.readBinaryFile).toHaveBeenCalledWith('project/research.pdf')
     expect(extractPdfTextMock).toHaveBeenCalledOnce()
     act(() => chatPanelMock.mock.lastCall?.[0].onImmediateSelectionHandled())
-    promptConfigStore.editAttachmentBudget('30')
-    await promptConfigStore.saveNow()
-    await act(async () => {
-      await editorPanelMock.mock.lastCall?.[0].onSendPdfBubbleActionToChat(action.id, {
-        documentId: 'project/research.pdf', documentName: 'research.pdf', text: 'First local PDF fixture page.',
-      })
-    })
-    expect(chatPanelMock.mock.lastCall?.[0].immediateSelection).toBeNull()
-    expect(chatPanelMock.mock.lastCall?.[0].warning).toContain('30 character limit')
-    promptConfigStore.editAttachmentBudget('180000')
-    await promptConfigStore.saveNow()
     const pdfReadCount = vi.mocked(workspaceFileAccess.readBinaryFile).mock.calls.length
     await act(async () => {
       await editorPanelMock.mock.lastCall?.[0].onSendPdfBubbleActionToChat(action.id, {
@@ -1000,7 +963,7 @@ describe('App composition seam', () => {
     act(() => editorPanelMock.mock.lastCall?.[0].onAddSelectionToChat({
       documentId: 'project/draft.md', documentName: 'draft.md', text: 'x'.repeat(180_001),
     }))
-    expect(chatPanelMock.mock.lastCall?.[0].attachmentBlockMessage).toContain('attachment character limit')
+    expect(chatPanelMock.mock.lastCall?.[0].attachmentBlockMessage).toBeNull()
     act(() => chatPanelMock.mock.lastCall?.[0].onSendSelectionsImmediatelyChange(true))
     expect(editorPanelMock.mock.lastCall?.[0].sendSelectionsImmediately).toBe(true)
 
@@ -1027,9 +990,7 @@ describe('App composition seam', () => {
     act(() => editorPanelMock.mock.lastCall?.[0].onAddSelectionToChat({
       documentId: 'project/draft.md', documentName: 'draft.md', text: 'y'.repeat(180_001),
     }))
-    expect(chatPanelMock.mock.lastCall?.[0].immediateSelection).toBeNull()
-    expect(chatPanelMock.mock.lastCall?.[0].pendingAttachments).toHaveLength(2)
-    expect(chatPanelMock.mock.lastCall?.[0].warning).toContain('attachment character limit')
+    expect(chatPanelMock.mock.lastCall?.[0].immediateSelection?.text).toHaveLength(180_001)
   })
 
   it('keeps an editor selection when its source Document is also attached from Explorer', async () => {

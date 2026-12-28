@@ -3,9 +3,8 @@ import { promptConfigStore } from '../settings/prompt-config-store'
 import { DEFAULT_PROMPT_CONFIG, getSlashCommandNameError } from '../settings/prompt-config'
 
 export function PromptBuilder() {
-  const { draft, editDraft, correctDraft, budgetDraft, bubbleActionDrafts, slashCommandDrafts, status, exchangeMessage } = useSyncExternalStore(promptConfigStore.subscribe, promptConfigStore.getState)
+  const { draft, editDraft, correctDraft, bubbleActionDrafts, slashCommandDrafts, status, exchangeMessage } = useSyncExternalStore(promptConfigStore.subscribe, promptConfigStore.getState)
   const [expandedItem, setExpandedItem] = useState<string | null>(null)
-  const validBudget = /^[0-9]+$/.test(budgetDraft) && Number.isSafeInteger(Number(budgetDraft)) && Number(budgetDraft) > 0
   const toggleItem = (id: string) => setExpandedItem((current) => current === id ? null : id)
 
   useEffect(() => { void promptConfigStore.hydrate() }, [])
@@ -18,7 +17,7 @@ export function PromptBuilder() {
         {status === 'loading' ? 'Loading…'
           : status === 'pending' ? 'Saving…'
             : status === 'saved' ? 'Saved'
-              : status === 'invalid' ? validBudget ? 'Complete the prompts, actions, and commands to save.' : 'Enter a positive whole number for the attachment budget.'
+              : status === 'invalid' ? 'Complete the prompts, actions, and commands to save.'
                 : 'Could not save. Your last saved prompt is still active.'}
         {status === 'error' && !exchangeMessage ? <button type="button" className="action-button action-button--text" data-tooltip="Try to save your current changes again." onClick={promptConfigStore.retry}>Retry save</button> : null}
         {exchangeMessage ? <span role="alert">{exchangeMessage}</span> : null}
@@ -154,21 +153,6 @@ export function PromptBuilder() {
       <button type="button" className="action-button" data-tooltip="Create an action that suggests edits to selected Markdown text using the active Document as context." disabled={status === 'loading'} onClick={() => setExpandedItem(promptConfigStore.addBubbleAction('edit-text'))}>Add Edit text action</button>
       <button type="button" className="action-button" data-tooltip="Create an action that starts a Chat Thread with the selection and active Document." disabled={status === 'loading'} onClick={() => setExpandedItem(promptConfigStore.addBubbleAction('send-to-chat'))}>Add Send to chat action</button>
       <h2>General</h2>
-      <h3>Attachments</h3>
-      <p>Set the maximum number of attachment characters for each new Chat message or Bubble Rewrite Request.</p>
-      <label htmlFor="attachment-budget">Attachment character budget</label>
-      <input
-        id="attachment-budget"
-        className="settings-input"
-        data-tooltip="Maximum attachment characters allowed in each new request."
-        type="number"
-        min="1"
-        step="1"
-        value={budgetDraft}
-        disabled={status === 'loading'}
-        onChange={(event) => promptConfigStore.editAttachmentBudget(event.target.value)}
-        aria-invalid={status === 'invalid' && !validBudget}
-      />
       <h3>Exchange configuration</h3>
       <p>Download the saved configuration as Markdown, edit it outside Writingi, or import a complete configuration.</p>
       <button type="button" className="action-button action-button--text" data-tooltip="Download your saved configuration as Markdown." disabled={status === 'loading'} onClick={() => {

@@ -21,7 +21,6 @@ import {
   extractMessageText,
   OUTPUT_SCHEMA_REWRITE_SUGGESTIONS_V1,
   planChatRequest,
-  validateChatAttachmentBudget,
   type ChatRequest,
   type AssistantSettings,
 } from './chat-request.ts'
@@ -325,7 +324,6 @@ type BubbleRewriteRequest = {
     activeDocument?: WritingiAttachmentSnapshot
   }
   settings?: AssistantSettings
-  attachmentBudget?: number
 }
 
 type SchemaValidationResult<T> = {
@@ -422,7 +420,6 @@ const parseBubbleRewriteRequest = async (request: Request): Promise<BubbleRewrit
     contextScope,
     context: { selectedText, selectionDocumentId: value.context?.selectionDocumentId, activeDocument },
     settings: value.settings,
-    attachmentBudget: value.attachmentBudget,
   }
 }
 
@@ -638,17 +635,8 @@ export const handleBubbleRewriteRequest = async (request: Request): Promise<Resp
       ],
     }],
     settings: bubbleRequest.settings,
-    attachmentBudget: bubbleRequest.attachmentBudget,
     responseMode: 'suggestions',
     outputSchema: OUTPUT_SCHEMA_REWRITE_SUGGESTIONS_V1,
-  }
-  try {
-    validateChatAttachmentBudget(body)
-  } catch (error) {
-    return jsonResponse(
-      { detail: error instanceof Error ? error.message : 'Invalid attachment snapshots.' },
-      { status: 400 },
-    )
   }
   const apiKey = resolveAssistantApiKey(body.settings)
 
@@ -683,14 +671,6 @@ export const handleChatRequest = async (
   }
   if (body.systemPrompt !== undefined && (typeof body.systemPrompt !== 'string' || !body.systemPrompt.trim())) {
     return jsonResponse({ detail: 'Chat system prompt must be nonempty text.' }, { status: 400 })
-  }
-  try {
-    validateChatAttachmentBudget(body)
-  } catch (error) {
-    return jsonResponse(
-      { detail: error instanceof Error ? error.message : 'Invalid attachment snapshots.' },
-      { status: 400 },
-    )
   }
   const plan = planChatRequest(body)
 

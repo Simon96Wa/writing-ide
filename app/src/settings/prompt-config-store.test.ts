@@ -79,24 +79,6 @@ it('saves the built-in task prompts independently and restores them after reload
   expect(reloaded.getState().active.correctPrompt).toBe('Fix spelling only.')
 })
 
-it('persists a valid attachment budget while keeping an invalid draft inactive', async () => {
-  const store = createPromptConfigStore()
-  await store.hydrate()
-  expect(store.getState().budgetDraft).toBe('180000')
-
-  store.editAttachmentBudget('240000')
-  await store.saveNow()
-  expect(store.getState().active.attachmentBudget).toBe(240000)
-
-  store.editAttachmentBudget('0')
-  expect(store.getState().status).toBe('invalid')
-  expect(store.getState().active.attachmentBudget).toBe(240000)
-
-  const reloaded = createPromptConfigStore()
-  await reloaded.hydrate()
-  expect(reloaded.getState().budgetDraft).toBe('240000')
-})
-
 it('saves a custom Edit text action only after its required fields are valid and restores it after reload', async () => {
   const store = createPromptConfigStore()
   await store.hydrate()
@@ -188,7 +170,6 @@ it('exports the effective configuration and imports an edited Markdown snapshot 
   store.editBubbleAction(actionId, { label: 'Discuss', prompt: 'Discuss\nthis passage.' })
   const commandId = store.addSlashCommand('suggestions')
   store.editSlashCommand(commandId, { name: 'simplify', prompt: 'Use\nplain language.' })
-  store.editAttachmentBudget('1200')
   await store.saveNow()
 
   const markdown = store.exportMarkdown()
@@ -304,7 +285,7 @@ it('keeps the active snapshot when an imported configuration cannot be persisted
 
 const action = { id: 'custom:11111111-1111-4111-8111-111111111111', label: 'Discuss', prompt: 'Discuss this.', mode: 'send-to-chat', contextScope: 'active-document' }
 const command = { id: 'custom:22222222-2222-4222-8222-222222222222', name: 'simplify', prompt: 'Simplify this.', mode: 'suggestions' }
-const validExchange = { version: 1, chatSystemPrompt: 'Chat', editPrompt: 'Edit', correctPrompt: 'Correct', attachmentBudget: 180000, bubbleActions: [action], slashCommands: [command] }
+const validExchange = { version: 1, chatSystemPrompt: 'Chat', editPrompt: 'Edit', correctPrompt: 'Correct', bubbleActions: [action], slashCommands: [command] }
 const asMarkdown = (value: unknown) => `---\n${stringify(value)}---\n\n# Prompt configuration\n`
 
 it.each([
@@ -313,7 +294,6 @@ it.each([
   ['unsupported version', asMarkdown({ ...validExchange, version: 2 }), /Unsupported.*version/],
   ['invalid prompt type', asMarkdown({ ...validExchange, chatSystemPrompt: 2 }), /chatSystemPrompt/],
   ['missing prompt', asMarkdown({ ...validExchange, editPrompt: undefined }), /editPrompt/],
-  ['invalid budget', asMarkdown({ ...validExchange, attachmentBudget: 0 }), /attachmentBudget/],
   ['invalid action mode', asMarkdown({ ...validExchange, bubbleActions: [{ ...action, mode: 'delete-text' }] }), /invalid mode/],
   ['invalid Context Scope', asMarkdown({ ...validExchange, bubbleActions: [{ ...action, contextScope: 'workspace' }] }), /Context Scope/],
   ['reserved action name', asMarkdown({ ...validExchange, bubbleActions: [{ ...action, label: 'Correct' }] }), /reserved/],

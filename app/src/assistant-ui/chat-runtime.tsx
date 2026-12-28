@@ -187,7 +187,6 @@ export const prepareAssistantRuntimeRequest = ({
     body: {
       messages: normalizedMessages,
       settings: body?.settings,
-      attachmentBudget: body?.attachmentBudget,
       responseMode: outputContract.responseMode,
       outputSchema: outputContract.outputSchema,
     },
