@@ -1,0 +1,112 @@
+#!/bin/bash
+set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+umask 022
+
+base=/home/aiwriting
+repo="$base/writing-ide"
+releases="$base/writing-ide-releases"
+current="$base/writing-ide-current"
+previous="$base/writing-ide-previous"
+service=ai-writing-ide.service
+
+die() { echo "$*" >&2; exit 1; }
+
+as_app() {
+  runuser -u aiwriting -- env \
+    HOME="$base" \
+    PATH="/opt/nodejs/node24/bin:/usr/bin:/bin" "$@"
+}
+
+link_to() {
+  local target="$1" link="$2" temp
+  temp=$(as_app mktemp -d "$base/.deploy-link.XXXXXX") || return 1
+  if ! as_app ln -sT -- "$target" "$temp/link" ||
+     ! as_app mv -Tf -- "$temp/link" "$link"; then
+    as_app rm -f -- "$temp/link"
+    as_app rmdir -- "$temp"
+    return 1
+  fi
+  as_app rmdir -- "$temp" || true
+}
+
+healthy() {
+  systemctl is-active --quiet "$service" &&
+    curl -fsS --max-time 2 \
+      http://127.0.0.1:8002/health >/dev/null 2>&1 &&
+    curl -fsS --max-time 5 \
+      --resolve writingi.de:443:127.0.0.1 \
+      https://writingi.de/ >/dev/null 2>&1
+}
+
+restart_and_check() {
+  systemctl restart "$service" || return 1
+  for ((i=0; i<15; i++)); do
+    healthy && return 0
+    sleep 1
+  done
+  return 1
+}
+
+[[ $EUID -eq 0 ]] || die "Run as root."
+[[ $# -ge 1 && $# -le 2 ]] || die "Usage: writing-ide-deploy check|rollback|vX.Y.Z [expected-commit]"
+if [[ $# -eq 2 ]]; then
+  [[ $1 =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && $2 =~ ^[0-9a-f]{40}$ ]] || die "Invalid version or commit."
+fi
+
+exec 9>/run/lock/writing-ide-deploy.lock
+flock -n 9 || die "Deployment already running."
+
+[[ -L "$current" ]] || die "Current symlink missing."
+old=$(readlink -e "$current")
+[[ -s "$old/app/dist/index.html" ]] || die "Current build missing."
+
+[[ $(systemctl show "$service" -p WorkingDirectory --value) == "$current/app" ]] ||
+  die "Wrong systemd working directory."
+
+healthy || die "Current backend or frontend unhealthy."
+
+if [[ $1 == check ]]; then
+  as_app node -v
+  as_app git -C "$old" describe --tags --exact-match
+  echo "Current: $old"
+  exit 0
+
+elif [[ $1 == rollback ]]; then
+  [[ -L "$previous" ]] || die "No previous deployment recorded."
+  target=$(readlink -e "$previous")
+
+else
+  [[ $1 =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "Invalid version."
+  version=$1
+
+  as_app git -C "$repo" fetch --tags origin
+  commit=$(as_app git -C "$repo" rev-parse --verify "refs/tags/$version^{commit}")
+  [[ $# -ne 2 || "$commit" == "$2" ]] || die "Tag does not point to the tested commit."
+  if [[ $# -eq 2 ]]; then
+    old_commit=$(as_app git -C "$old" rev-parse --verify 'HEAD^{commit}')
+    as_app git -C "$repo" merge-base --is-ancestor "$old_commit" "$commit" ||
+      die "Automatic deployment cannot replace the active commit with an older or unrelated commit."
+  fi
+
+  target=$(as_app mktemp -d "$releases/$version.XXXXXX")
+  as_app git -C "$repo" worktree add --detach "$target" "$commit"
+
+  as_app bash -c 'cd "$1/app" && npm ci && npm run build:release -- "$2"' _ "$target" "$version"
+  as_app chmod 755 "$target"
+fi
+
+[[ -s "$target/app/dist/index.html" ]] || die "Target build missing."
+[[ "$target" != "$old" ]] || die "Version already active."
+
+link_to "$target" "$current" || die "Activation failed."
+
+if restart_and_check; then
+  link_to "$old" "$previous" || die "Deployed, but could not save previous target."
+  echo "Active: $target"
+else
+  echo "Healthcheck failed, restoring: $old" >&2
+  link_to "$old" "$current" || die "Automatic rollback failed."
+  restart_and_check || die "Rollback service unhealthy."
+  die "Deployment failed; previous version restored."
+fi

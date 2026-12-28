@@ -10,6 +10,8 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    outputs:
+      commit: ${{ steps.revision.outputs.commit }}
     defaults:
       run:
         working-directory: app
@@ -25,6 +27,15 @@ jobs:
           node-version: '24'
           cache: npm
           cache-dependency-path: app/package-lock.json
+
+      - name: Verify the release commit
+        id: revision
+        env:
+          RELEASE_COMMIT: ${{ github.sha }}
+        run: |
+          commit=$(git rev-parse HEAD)
+          test "$commit" = "$RELEASE_COMMIT"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
 
       - name: Install dependencies
         run: npm ci
@@ -47,3 +58,39 @@ jobs:
           path: app/dist/
           if-no-files-found: error
           retention-days: 30
+
+  deploy:
+    if: ${{ vars.WRITINGI_AUTO_DEPLOY == 'true' && !github.event.release.prerelease }}
+    needs: build
+    runs-on: ubuntu-latest
+    concurrency:
+      group: writingi-production
+      cancel-in-progress: false
+    steps:
+      - name: Deploy the tested tag on Hetzner
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          RELEASE_COMMIT: ${{ needs.build.outputs.commit }}
+          DEPLOY_HOST: ${{ vars.HETZNER_SSH_HOST }}
+          DEPLOY_USER: ${{ vars.HETZNER_SSH_USER }}
+          DEPLOY_PORT: ${{ vars.HETZNER_SSH_PORT || '22' }}
+          DEPLOY_KEY: ${{ secrets.HETZNER_SSH_PRIVATE_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.HETZNER_SSH_KNOWN_HOSTS }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$RELEASE_COMMIT" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$DEPLOY_HOST" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ ]]
+          [[ "$DEPLOY_USER" =~ ^[a-z_][a-z0-9_-]*$ ]]
+          [[ "$DEPLOY_PORT" =~ ^[0-9]+$ ]] && (( DEPLOY_PORT >= 1 && DEPLOY_PORT <= 65535 ))
+          test -n "$DEPLOY_KEY" && test -n "$DEPLOY_KNOWN_HOSTS"
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$DEPLOY_KEY" > "$HOME/.ssh/writingi_deploy_key"
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$HOME/.ssh/writingi_known_hosts"
+          chmod 600 "$HOME/.ssh/writingi_deploy_key" "$HOME/.ssh/writingi_known_hosts"
+          ssh -F /dev/null -p "$DEPLOY_PORT" -i "$HOME/.ssh/writingi_deploy_key" \
+            -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$HOME/.ssh/writingi_known_hosts" \
+            "$DEPLOY_USER@$DEPLOY_HOST" \
+            "sudo -n /usr/local/sbin/writing-ide-deploy $RELEASE_TAG $RELEASE_COMMIT"
