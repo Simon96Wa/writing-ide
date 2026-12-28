@@ -23,7 +23,7 @@ import './styles/explorer.css'
 import './styles/editor.css'
 import './styles/chat.css'
 import { type TreeNode, type FileNode, isDirectoryNode } from './types/file-system'
-import { chatTab, type OpenTab } from './types/editor'
+import { chatTab, promptBuilderTab, type OpenTab } from './types/editor'
 import {
   type PanelId,
   type PanelLayout,
@@ -65,14 +65,12 @@ import {
   createPdfSelectionAttachment,
   createReadingActiveDocumentAttachment,
   createReadingExplorerDocumentAttachment,
-  getPendingWritingiAttachmentCharacters,
   getWritingiAttachmentSnapshots,
   type PendingWritingiAttachment,
   type EditorSelectionChatSource,
   type PdfSelectionChatSource,
   type WritingiAttachmentSnapshot,
 } from './utils/chat-attachments'
-import { getAttachmentBudgetError } from './settings/prompt-config'
 import { extractPdfText } from './utils/pdf-text'
 import type { PrioritizedPdfHighlight } from './types/chat'
 import {
@@ -278,8 +276,6 @@ const openTabAsLocked = (tabs: OpenTab[], newTab: OpenTab) => {
   const nextTabs = tabs.length >= MAX_TABS ? tabs.slice(1) : tabs
   return insertLockedTab(nextTabs, newTab)
 }
-
-const PROMPT_BUILDER_TAB_ID = 'writingi:prompt-builder'
 
 const getFocusedWorkspacePanelId = (): PanelId | undefined => {
   const activeElement = document.activeElement
@@ -511,7 +507,6 @@ function App({
   useEffect(() => { void assistantSettingsStore.hydrateFromStorage() }, [])
   const promptConfigState = useSyncExternalStore(promptConfigStore.subscribe, promptConfigStore.getState)
   useEffect(() => { void promptConfigStore.hydrate() }, [])
-  const attachmentBudget = promptConfigState.active.attachmentBudget
   const [assistantModelOptions, setAssistantModelOptions] = useState<AssistantModelOption[]>(() =>
     loadCachedAssistantModelCatalog(assistantSettings.apiKey)?.models ?? [],
   )
@@ -1135,7 +1130,9 @@ function App({
         restoredFilesPromise,
         restoredFavoritesPromise,
       ])
-      if (!restoredWorkspaces.length && !restoredFiles.length && !restoredFavorites.length) {
+      const storedTabs = loadOpenTabs()
+      const hasWorkspace = restoredWorkspaces.length || restoredFiles.length || restoredFavorites.length
+      if (!hasWorkspace && !storedTabs.some((tab) => tab.id === promptBuilderTab.id)) {
         return false
       }
 
@@ -1143,7 +1140,6 @@ function App({
         fileEntries: restoredFiles,
         directories: restoredWorkspaces.map((workspace) => workspace.tree),
       })
-      const storedTabs = loadOpenTabs()
       storedOpenTabsRef.current = storedTabs
       const storedActiveTabId = loadActiveTab()
       const restoredTabs: OpenTab[] = []
@@ -1159,6 +1155,12 @@ function App({
       }
 
       for (const tab of storedTabs) {
+        if (tab.id === promptBuilderTab.id) {
+          if (!restoredIds[tab.id]) restoredTabs.push(promptBuilderTab)
+          restoredIds[tab.id] = tab.id
+          continue
+        }
+        if (!hasWorkspace) continue
         try {
           const documentId = await resolvePersistedDocumentId(tab.id)
           restoredIds[tab.id] = documentId
@@ -1195,7 +1197,7 @@ function App({
         ? restoredIds[storedActiveTabId] ?? await resolvePersistedDocumentId(storedActiveTabId)
         : null
       const builderTab = openTabsRef.current.find((tab) => tab.kind === 'prompt-builder')
-      const nextTabs = builderTab ? [...restoredTabs, builderTab] : restoredTabs
+      const nextTabs = builderTab && !restoredIds[builderTab.id] ? [...restoredTabs, builderTab] : restoredTabs
 
       clearAllSaveErrors()
       workspaceModeRef.current = 'real'
@@ -1298,7 +1300,6 @@ function App({
       systemPrompt: promptConfigStore.getState().active.chatSystemPrompt,
       editPrompt: promptConfigStore.getState().active.editPrompt,
       slashCommands: promptConfigStore.getState().active.slashCommands,
-      attachmentBudget: promptConfigStore.getState().active.attachmentBudget,
     }
   }, [])
 
@@ -1424,16 +1425,7 @@ function App({
   const isAttachmentSnapshotPending = pendingChatAttachments.some((attachment) => (
     attachment.status === 'reading'
   )) || promptConfigState.status === 'loading'
-  const attachmentBlockMessage = useMemo(() => {
-    const failedAttachment = pendingChatAttachments.find((attachment) => attachment.status === 'error')
-    if (failedAttachment?.status === 'error') return failedAttachment.error
-    if (!getAttachmentBudgetError(getPendingWritingiAttachmentCharacters(pendingChatAttachments), attachmentBudget)) return null
-
-    const labels = pendingChatAttachments.flatMap((attachment) => (
-      attachment.status === 'ready' ? [attachment.snapshot.label] : []
-    ))
-    return `${[...new Set(labels)].join(', ')} exceed the ${attachmentBudget.toLocaleString('en-US')} attachment character limit.`
-  }, [attachmentBudget, pendingChatAttachments])
+  const attachmentBlockMessage = pendingChatAttachments.find((attachment) => attachment.status === 'error')?.error ?? null
   const requestedThreadId = selectedChatThreadId ?? null
   const isSelectedThreadLoading = Boolean(requestedThreadId && isThreadLoading)
   // Assistant UI also sets this while it revalidates an already displayed
@@ -2270,8 +2262,8 @@ function App({
   // Autosave open tabs
   useEffect(() => {
     if (!didFinishInitialWorkspaceRestore || workspaceMode !== 'real') return
-    saveOpenTabs(openTabs.filter((tab) => tab.kind !== 'prompt-builder').map((tab) => ({ id: tab.id, name: tab.name, isPinned: tab.isPinned })))
-    saveActiveTab(activeTabId === PROMPT_BUILDER_TAB_ID ? null : activeTabId)
+    saveOpenTabs(openTabs.map((tab) => ({ id: tab.id, name: tab.name, isPinned: tab.isPinned })))
+    saveActiveTab(activeTabId)
   }, [activeTabId, didFinishInitialWorkspaceRestore, openTabs, workspaceMode])
 
   // Sync save on page unload
@@ -2280,9 +2272,9 @@ function App({
     const handleUnload = (event: BeforeUnloadEvent) => {
       if (workspaceMode === 'sample' && !coveredWorkspaceRef.current) return
       const currentTabs = coveredWorkspaceRef.current?.tabs ?? openTabsRef.current
-      saveOpenTabs(currentTabs.filter((tab) => tab.kind !== 'prompt-builder').map((tab) => ({ id: tab.id, name: tab.name, isPinned: tab.isPinned })))
+      saveOpenTabs(currentTabs.map((tab) => ({ id: tab.id, name: tab.name, isPinned: tab.isPinned })))
       const selectedId = coveredWorkspaceRef.current ? coveredWorkspaceRef.current.activeTabId : activeTabId
-      saveActiveTab(selectedId === PROMPT_BUILDER_TAB_ID ? null : selectedId)
+      saveActiveTab(selectedId)
 
       if (!currentTabs.some((tab) => tab.isDirty)) {
         return
@@ -2981,19 +2973,14 @@ function App({
 
   const handleOpenPromptBuilder = useCallback(() => {
     setIsAssistantSettingsOpen(false)
-    if (!openTabsRef.current.some((tab) => tab.id === PROMPT_BUILDER_TAB_ID)) {
-      updateOpenTabs((tabs) => [...tabs, {
-        id: PROMPT_BUILDER_TAB_ID,
-        name: 'Prompt Builder',
-        content: '',
-        kind: 'prompt-builder',
-        isDirty: false,
-        isPinned: true,
-      }])
+    if (openTabsRef.current.some((tab) => tab.id === promptBuilderTab.id)) {
+      handleRequestCloseTab(promptBuilderTab.id)
+      return
     }
-    setActiveTabId(PROMPT_BUILDER_TAB_ID)
+    updateOpenTabs((tabs) => [...tabs, promptBuilderTab])
+    setActiveTabId(promptBuilderTab.id)
     if (!panelState.visibility.editor) handleTogglePanel('editor')
-  }, [handleTogglePanel, panelState.visibility.editor, updateOpenTabs])
+  }, [handleRequestCloseTab, handleTogglePanel, panelState.visibility.editor, updateOpenTabs])
 
   const handleOpenAssistantSettings = useCallback(() => {
     setIsAssistantSettingsOpen(true)
@@ -3112,7 +3099,6 @@ function App({
   const handoffSelection = useCallback((attachment: PendingWritingiAttachment) => {
     if (attachment.status !== 'ready') return
     const snapshot = attachment.snapshot
-    const isOverBudget = Boolean(getAttachmentBudgetError(snapshot.text.length, attachmentBudget))
     const reason = !connectivityState.isAvailable
       ? connectivityState.unavailableMessage ?? 'Immediate sending is unavailable.'
       : promptConfigState.status === 'loading'
@@ -3120,9 +3106,7 @@ function App({
         : missingApiKeyMessage
         ?? (isChatOverviewLoading || isSelectedThreadLoading
           ? 'Chat is still loading. Selection added to the Composer.'
-          : isOverBudget
-            ? `${snapshot.label} exceeds the ${attachmentBudget.toLocaleString('en-US')} attachment character limit.`
-            : null)
+          : null)
     if (sendSelectionsImmediately && !reason) {
       setImmediateSendNotice(null)
       setImmediateSelection(snapshot)
@@ -3132,7 +3116,7 @@ function App({
       handleFocusChatComposer()
     }
     handleTogglePanel('chat')
-  }, [attachmentBudget, connectivityState.isAvailable, connectivityState.unavailableMessage, handleFocusChatComposer, handleTogglePanel, isChatOverviewLoading, isSelectedThreadLoading, missingApiKeyMessage, promptConfigState.status, sendSelectionsImmediately])
+  }, [connectivityState.isAvailable, connectivityState.unavailableMessage, handleFocusChatComposer, handleTogglePanel, isChatOverviewLoading, isSelectedThreadLoading, missingApiKeyMessage, promptConfigState.status, sendSelectionsImmediately])
 
   const handleAddSelectionToChat = useCallback((selection: EditorSelectionChatSource) => {
     handoffSelection(createEditorSelectionAttachment(selection, `writingi-${globalThis.crypto.randomUUID()}`))
@@ -3157,7 +3141,7 @@ function App({
         : missingApiKeyMessage
         ?? (isChatOverviewLoading || isSelectedThreadLoading
           ? 'Chat is still loading.'
-          : getAttachmentBudgetError(attachment.snapshot.text.length, activeConfig.attachmentBudget))
+          : null)
     if (reason) {
       setImmediateSendNotice(reason)
       return
@@ -3179,11 +3163,6 @@ function App({
         return
       }
       documentSnapshot = captured.snapshot
-      const budgetError = getAttachmentBudgetError(attachment.snapshot.text.length + documentSnapshot.text.length, activeConfig.attachmentBudget)
-      if (budgetError) {
-        setImmediateSendNotice(budgetError)
-        return
-      }
     }
     if (!canLeaveCurrentThread()) return
     setImmediateSendNotice(null)
@@ -3242,8 +3221,8 @@ function App({
     await promptConfigStore.hydrate()
     if (signal.aborted) return
     const activeConfig = promptConfigStore.getState().active
-    const activeAction = command.id === 'correct'
-      ? AI_BUBBLE_MENU_COMMANDS[0]
+    const activeAction = command.id === 'custom-edit' || command.id === 'correct'
+      ? command
       : activeConfig.bubbleActions.find((action) => action.id === command.id)
     if (!activeAction) return
     const contextScope = activeAction.contextScope
@@ -3269,7 +3248,6 @@ function App({
       selectionDocumentId: selection.documentId,
       contextScope,
       activeDocument,
-      attachmentBudget: activeConfig.attachmentBudget,
       settings: assistantSettings,
       signal,
     })
@@ -3295,7 +3273,7 @@ function App({
             onOpenSettings={handleToggleAssistantSettings}
             isSettingsOpen={isAssistantSettingsOpen}
             onOpenPromptBuilder={handleOpenPromptBuilder}
-            isPromptBuilderActive={activeTabId === PROMPT_BUILDER_TAB_ID}
+            isPromptBuilderActive={openTabs.some((tab) => tab.id === promptBuilderTab.id)}
             isAiFeaturesEnabled={isAiFeaturesEnabled}
             onToggleAiFeatures={handleToggleAiFeatures}
           />
@@ -3473,6 +3451,7 @@ function App({
                   tabSaveStates={tabSaveStates}
                   onSaveAndCloseTabs={() => void getDocumentDepartureController().save()}
                   onSelectTab={handleSelectTab}
+                  onOpenPromptBuilder={handleOpenPromptBuilder}
                   onLockTab={handleLockTab}
                   onContentChange={handleTabContentChange}
                   onPdfMutation={handlePdfMutation}

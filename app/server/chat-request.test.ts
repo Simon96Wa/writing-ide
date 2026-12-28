@@ -4,9 +4,7 @@ import {
   buildFakeChatResponse,
   buildModelMessages,
   planChatRequest,
-  validateChatAttachmentBudget,
 } from './chat-request.ts'
-import { DEFAULT_ATTACHMENT_BUDGET } from '../src/settings/prompt-config.ts'
 import {
   WRITINGI_ATTACHMENT_DATA_PART_TYPE,
   type WritingiAttachmentSnapshot,
@@ -174,31 +172,6 @@ describe('chat request mapping', () => {
       { role: 'assistant', content: 'Initial review' },
       { role: 'user', content: 'What follows from it?' },
     ])
-  })
-
-  it('counts only the latest user message against its requested budget without truncating history', () => {
-    const oversized = buildAttachmentSnapshot(
-      'attachment-large',
-      'large.md',
-      'A'.repeat(DEFAULT_ATTACHMENT_BUDGET + 1),
-    )
-    const request = {
-      attachmentBudget: 5,
-      messages: [{
-        id: 'user-1',
-        role: 'user' as const,
-        parts: [{ type: WRITINGI_ATTACHMENT_DATA_PART_TYPE, data: oversized }],
-      }, {
-        id: 'user-2',
-        role: 'user' as const,
-        parts: [{ type: WRITINGI_ATTACHMENT_DATA_PART_TYPE, data: buildAttachmentSnapshot('small', 'small.md', '12345') }],
-      }],
-    }
-
-    expect(() => validateChatAttachmentBudget(request)).not.toThrow()
-    request.messages[1].parts[0].data.text = '123456'
-    expect(() => validateChatAttachmentBudget(request)).toThrow('Attachment snapshots exceed the 5 character limit.')
-    expect(oversized.text).toHaveLength(DEFAULT_ATTACHMENT_BUDGET + 1)
   })
 
   it('resolves assistant API keys from request settings before environment', () => {

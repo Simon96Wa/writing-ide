@@ -1,5 +1,5 @@
 import type { ModelMessage, UIMessage } from 'ai'
-import { DEFAULT_PROMPT_CONFIG, getAttachmentBudgetError } from '../src/settings/prompt-config.ts'
+import { DEFAULT_PROMPT_CONFIG } from '../src/settings/prompt-config.ts'
 import {
   getWritingiAttachmentSnapshots,
 } from '../src/utils/chat-attachments.ts'
@@ -19,7 +19,6 @@ export type ChatOutputSchema = typeof OUTPUT_SCHEMA_REWRITE_SUGGESTIONS_V1
 export type ChatRequest = {
   messages?: UIMessage[]
   systemPrompt?: string
-  attachmentBudget?: number
   settings?: AssistantSettings | null
   responseMode?: ChatResponseMode | null
   outputSchema?: ChatOutputSchema | string | null
@@ -96,17 +95,6 @@ const formatMessageWithAttachments = (message: UIMessage, prompt: string, includ
     )),
     ...(prompt ? [`## Prompt\n${prompt}`] : []),
   ].join('\n\n')
-}
-
-export const validateChatAttachmentBudget = (request: ChatRequest): void => {
-  const budget = request.attachmentBudget === undefined
-    ? DEFAULT_PROMPT_CONFIG.attachmentBudget
-    : request.attachmentBudget
-  const latestUserMessage = request.messages?.findLast((message) => message.role === 'user')
-  const total = getWritingiAttachmentSnapshots(latestUserMessage)
-    .reduce((sum, snapshot) => sum + snapshot.text.length, 0)
-  const error = getAttachmentBudgetError(total, budget)
-  if (error) throw new Error(error)
 }
 
 export const buildModelMessages = (request: ChatRequest, includePdfSourceIds = false): ModelMessage[] => {

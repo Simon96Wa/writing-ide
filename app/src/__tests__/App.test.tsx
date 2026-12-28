@@ -363,7 +363,7 @@ describe('App composition seam', () => {
     }))
     expect(chatPanelMock.mock.lastCall?.[0].hasActiveEditableDocument).toBe(false)
     expect(explorerPanelMock.mock.lastCall?.[0].activeFileId).toBeNull()
-    expect(localStorage.getItem(OPEN_TABS_KEY)).not.toContain('prompt-builder')
+    await waitFor(() => expect(localStorage.getItem(OPEN_TABS_KEY)).toContain('writingi:prompt-builder'))
 
     expect(screen.queryByRole('textbox', { name: 'Chat system prompt' })).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: /^Chat system prompt/ }))
@@ -375,37 +375,20 @@ describe('App composition seam', () => {
     await waitFor(() => expect(screen.getByRole('status', { name: 'Prompt save status' })).toHaveTextContent('Saved'))
     expect((await runtimeOptions.current.getRequestBody()).systemPrompt).toBe('A saved custom prompt')
 
-    await user.click(screen.getByRole('button', { name: /^\/edit/ }))
-    fireEvent.change(screen.getByRole('textbox', { name: '/edit task prompt' }), { target: { value: 'Use clear prose.' } })
+    expect(screen.queryByRole('button', { name: /^\/edit/ })).toBeNull()
     await user.click(screen.getByRole('button', { name: /^Correct/ }))
     fireEvent.change(screen.getByRole('textbox', { name: 'Correct task prompt' }), { target: { value: 'Fix spelling only.' } })
     await waitFor(() => expect(screen.getByRole('status', { name: 'Prompt save status' })).toHaveTextContent('Saved'))
-    expect((await runtimeOptions.current.getRequestBody()).editPrompt).toBe('Use clear prose.')
-
-    expect(screen.getByRole('spinbutton', { name: 'Attachment character budget' })).toHaveValue(180000)
-    fireEvent.change(screen.getByRole('spinbutton', { name: 'Attachment character budget' }), { target: { value: '12' } })
-    await waitFor(() => expect(screen.getByRole('status', { name: 'Prompt save status' })).toHaveTextContent('Saved'))
-    expect((await runtimeOptions.current.getRequestBody()).attachmentBudget).toBe(12)
-    act(() => editorPanelMock.mock.lastCall?.[0].onAddSelectionToChat({
-      documentId: 'project/draft.md', documentName: 'draft.md', text: 'This exceeds twelve characters.',
-    }))
-    expect(chatPanelMock.mock.lastCall?.[0].attachmentBlockMessage).toContain('12 attachment character limit')
-    expect(chatPanelMock.mock.lastCall?.[0].onBeforeSend('Review this')).toBe(false)
 
     view.unmount()
     render(<App workspaceFileAccess={workspaceFileAccess} />)
-    await user.click(screen.getByRole('button', { name: 'Prompt Builder' }))
+    expect(await screen.findByRole('heading', { name: 'Prompt Builder' })).toBeVisible()
     await user.click(screen.getByRole('button', { name: /^Chat system prompt/ }))
     expect(screen.getByRole('textbox', { name: 'Chat system prompt' })).toHaveValue('A saved custom prompt')
-    await user.click(screen.getByRole('button', { name: /^\/edit/ }))
-    expect(screen.getByRole('textbox', { name: '/edit task prompt' })).toHaveValue('Use clear prose.')
-    await user.click(screen.getByRole('button', { name: 'Restore default' }))
-    await waitFor(() => expect(promptConfigStore.getState().active.editPrompt).toBe(DEFAULT_PROMPT_CONFIG.editPrompt))
+    await user.click(screen.getByRole('button', { name: 'Reset system prompt' }))
+    await waitFor(() => expect(promptConfigStore.getState().active.chatSystemPrompt).toBe(DEFAULT_PROMPT_CONFIG.chatSystemPrompt))
     await user.click(screen.getByRole('button', { name: /^Correct/ }))
     expect(screen.getByRole('textbox', { name: 'Correct task prompt' })).toHaveValue('Fix spelling only.')
-    expect(screen.getByRole('spinbutton', { name: 'Attachment character budget' })).toHaveValue(12)
-    promptConfigStore.editAttachmentBudget('180000')
-    await promptConfigStore.saveNow()
   }, 10_000)
 
   it('exchanges the active Builder configuration and resets a pending edit across Chat, Bubble, and Composer', async () => {
@@ -442,7 +425,7 @@ describe('App composition seam', () => {
       reader.readAsText(exportedBlob)
     })
     expect(exported).toContain('version: 1')
-    expect(exported).toContain('contextScope: active-document')
+    expect(exported).toContain('contextScope: selection')
     expect(exported).toContain('mode: suggestions')
 
     const importText = async (contents: string) => {
@@ -478,18 +461,30 @@ describe('App composition seam', () => {
     expect(reloaded.getState().active).toEqual(DEFAULT_PROMPT_CONFIG)
   })
 
-  it('saves Composer commands and prepares each result mode from the active configuration', async () => {
+  it('toggles the Prompt Builder from the menu even after another tab is selected', async () => {
     const { workspaceFileAccess } = createWorkspaceAccess()
     const user = userEvent.setup()
-    const view = render(<App workspaceFileAccess={workspaceFileAccess} />)
-    await user.click(screen.getByRole('button', { name: 'Prompt Builder' }))
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Add Chat answer command' })).toBeEnabled())
-    expect(screen.getByRole('button', { name: 'Add Suggestions command' })).toBeEnabled()
+    render(<App workspaceFileAccess={workspaceFileAccess} />)
 
-    await user.click(screen.getByRole('button', { name: 'Add Chat answer command' }))
-    fireEvent.change(screen.getByRole('textbox', { name: 'Command name' }), { target: { value: 'translate' } })
-    fireEvent.change(screen.getByRole('textbox', { name: 'Command prompt' }), { target: { value: 'Translate to French.' } })
-    await waitFor(() => expect(screen.getByRole('status', { name: 'Prompt save status' })).toHaveTextContent('Saved'))
+    const button = screen.getByRole('button', { name: 'Prompt Builder' })
+    await user.click(button)
+    expect(await screen.findByRole('heading', { name: 'Prompt Builder' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Chat' }))
+    expect(button).toHaveClass('is-active')
+    await user.click(button)
+    await waitFor(() => expect(editorPanelMock.mock.lastCall?.[0].openTabs).not.toEqual(
+      expect.arrayContaining([expect.objectContaining({ kind: 'prompt-builder' })]),
+    ))
+    expect(button).not.toHaveClass('is-active')
+  })
+
+  it('saves Composer commands and prepares each result mode from the active configuration', async () => {
+    const { workspaceFileAccess } = createWorkspaceAccess()
+    await promptConfigStore.hydrate()
+    const translate = promptConfigStore.addSlashCommand('chat')
+    promptConfigStore.editSlashCommand(translate, { name: 'translate', prompt: 'Translate to French.' })
+    await promptConfigStore.saveNow()
+    const view = render(<App workspaceFileAccess={workspaceFileAccess} />)
     const chatBody = await runtimeOptions.current.getRequestBody()
     expect(chatPanelMock.mock.lastCall?.[0].slashCommands).toEqual(expect.arrayContaining([expect.objectContaining({ name: 'translate' })]))
     const message = (text: string) => ({ id: 'user-1', role: 'user', parts: [{ type: 'text', text }] }) as UIMessage
@@ -497,37 +492,17 @@ describe('App composition seam', () => {
     expect(chatRequest.body.responseMode).toBe('chat')
     expect(chatRequest.body.messages[0].parts).toEqual([{ type: 'text', text: 'Translate to French.\n\npolitely' }])
 
-    await user.click(screen.getByRole('button', { name: 'Add Suggestions command' }))
-    fireEvent.change(screen.getByRole('textbox', { name: 'Command name' }), { target: { value: 'TRANSLATE' } })
-    expect(screen.getAllByRole('alert').some((alert) => alert.textContent?.includes('unique'))).toBe(true)
-    expect(promptConfigStore.getState().active.slashCommands).toHaveLength(1)
-    fireEvent.change(screen.getByRole('textbox', { name: 'Command name' }), { target: { value: 'edit' } })
-    expect(screen.getAllByRole('alert').some((alert) => alert.textContent?.includes('built-in'))).toBe(true)
-    fireEvent.change(screen.getByRole('textbox', { name: 'Command name' }), { target: { value: 'simplify' } })
-    fireEvent.change(screen.getByRole('textbox', { name: 'Command prompt' }), { target: { value: 'Use simpler words.' } })
-    const resultMode = within(screen.getByRole('group', { name: 'Result mode' }))
-    expect(resultMode.getByRole('radio', { name: 'Suggestions' })).toBeChecked()
-    expect(resultMode.getByRole('radio', { name: 'Suggestions' }).closest('label')).toHaveAttribute('data-tooltip', 'Return reviewable text change proposals.')
-    await user.click(resultMode.getByRole('radio', { name: 'Chat answer' }))
-    expect(resultMode.getByRole('radio', { name: 'Chat answer' })).toBeChecked()
-    await user.click(resultMode.getByRole('radio', { name: 'Suggestions' }))
-    expect(resultMode.getByRole('radio', { name: 'Suggestions' })).toBeChecked()
-    await waitFor(() => expect(screen.getByRole('status', { name: 'Prompt save status' })).toHaveTextContent('Saved'))
+    view.unmount()
+    const simplify = promptConfigStore.addSlashCommand('suggestions')
+    promptConfigStore.editSlashCommand(simplify, { name: 'simplify', prompt: 'Use simpler words.' })
+    await promptConfigStore.saveNow()
+    render(<App workspaceFileAccess={workspaceFileAccess} />)
     const suggestionRequest = prepareAssistantRuntimeRequest({ body: await runtimeOptions.current.getRequestBody(), messages: [message('/simplify keep the tone')] })
     expect(suggestionRequest.body.responseMode).toBe('suggestions')
     expect(suggestionRequest.body.outputSchema).toBe('rewrite-suggestions-v1')
     expect(suggestionRequest.body.messages[0].parts).toEqual([{ type: 'text', text: 'Use simpler words.\n\nkeep the tone' }])
 
-    view.unmount()
-    render(<App workspaceFileAccess={workspaceFileAccess} />)
     await waitFor(() => expect(chatPanelMock.mock.lastCall?.[0].slashCommands).toHaveLength(2))
-    await user.click(screen.getByRole('button', { name: 'Prompt Builder' }))
-    await user.click(screen.getByRole('button', { name: /^\/translate/ }))
-    fireEvent.change(screen.getByRole('textbox', { name: 'Command name' }), { target: { value: 'render' } })
-    await waitFor(() => expect(chatPanelMock.mock.lastCall?.[0].slashCommands[0].name).toBe('render'))
-    await user.click(screen.getByRole('button', { name: /^\/simplify/ }))
-    await user.click(screen.getByRole('button', { name: 'Delete command' }))
-    await waitFor(() => expect(chatPanelMock.mock.lastCall?.[0].slashCommands).toHaveLength(1))
     for (const command of promptConfigStore.getState().active.slashCommands) promptConfigStore.removeSlashCommand(command.id)
     await promptConfigStore.saveNow()
   }, 10_000)
@@ -590,19 +565,22 @@ describe('App composition seam', () => {
     render(<App workspaceFileAccess={workspaceFileAccess} connectivityCapabilities={connectivityCapabilities} />)
     await user.click(await screen.findByRole('button', { name: 'Open restored document' }))
     await user.click(screen.getByRole('button', { name: 'Prompt Builder' }))
-    await user.click(await screen.findByRole('button', { name: 'Add Edit text action' }))
+    expect(screen.queryByRole('button', { name: 'New action' })).toBeNull()
+    await user.click(await screen.findByRole('button', { name: 'Add action' }))
+    expect(screen.getByRole('button', { name: 'New action' })).toHaveAttribute('aria-pressed', 'true')
     const actionMode = within(screen.getByRole('group', { name: 'Action mode' }))
-    expect(actionMode.getByRole('radio', { name: 'Edit text' })).toBeChecked()
-    await user.click(actionMode.getByRole('radio', { name: 'Send to chat' }))
-    await user.click(actionMode.getByRole('radio', { name: 'Edit text' }))
+    expect(actionMode.getByRole('radio', { name: /Edit text/ })).toBeChecked()
+    await user.click(actionMode.getByRole('radio', { name: /Send to chat/ }))
+    await user.click(actionMode.getByRole('radio', { name: /Edit text/ }))
     fireEvent.change(screen.getByRole('textbox', { name: 'Action name' }), { target: { value: 'Simplify' } })
     fireEvent.change(screen.getByRole('textbox', { name: 'Action prompt' }), { target: { value: 'Use simpler words.' } })
     await waitFor(() => expect(screen.getByRole('status', { name: 'Prompt save status' })).toHaveTextContent('Saved'))
+    expect(screen.getByRole('checkbox', { name: 'Consider whole document' })).not.toBeChecked()
     fireEvent.change(screen.getByRole('textbox', { name: 'Action prompt' }), { target: { value: 'Use clearer words.' } })
     await waitFor(() => expect(screen.getByRole('status', { name: 'Prompt save status' })).toHaveTextContent('Saved'))
 
     const action = promptConfigStore.getState().active.bubbleActions.find((entry) => entry.label === 'Simplify')
-    expect(action).toMatchObject({ mode: 'edit-text', prompt: 'Use clearer words.' })
+    expect(action).toMatchObject({ mode: 'edit-text', contextScope: 'selection', prompt: 'Use clearer words.' })
     expect(editorPanelMock.mock.lastCall?.[0].bubbleCommands).toContainEqual(expect.objectContaining({ id: action?.id, label: 'Simplify' }))
     act(() => editorPanelMock.mock.lastCall?.[0].onSelectTab('project/draft.md'))
     const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({
@@ -623,9 +601,8 @@ describe('App composition seam', () => {
       textToReplace: 'Difficult', textReplacement: 'Simple',
     })])
 
-    await user.click(screen.getByRole('button', { name: 'Prompt Builder' }))
-    await user.click(screen.getByRole('button', { name: /Simplify/ }))
-    await user.click(screen.getByRole('button', { name: 'Delete action' }))
+    act(() => editorPanelMock.mock.lastCall?.[0].onSelectTab('writingi:prompt-builder'))
+    await user.click(screen.getByRole('button', { name: 'Delete action: Simplify' }))
     await waitFor(() => expect(screen.getByRole('status', { name: 'Prompt save status' })).toHaveTextContent('Saved'))
     await waitFor(() => expect(editorPanelMock.mock.lastCall?.[0].bubbleCommands).not.toContainEqual(expect.objectContaining({ id: action?.id })))
   })
@@ -640,7 +617,8 @@ describe('App composition seam', () => {
     render(<App workspaceFileAccess={workspaceFileAccess} connectivityCapabilities={connectivityCapabilities} />)
     await user.click(await screen.findByRole('button', { name: 'Open restored document' }))
     await user.click(screen.getByRole('button', { name: 'Prompt Builder' }))
-    await user.click(await screen.findByRole('button', { name: 'Add Edit text action' }))
+    await user.click(await screen.findByRole('button', { name: 'Add action' }))
+    await user.click(screen.getByRole('checkbox', { name: 'Consider whole document' }))
     fireEvent.change(screen.getByRole('textbox', { name: 'Action name' }), { target: { value: 'Simplify' } })
     fireEvent.change(screen.getByRole('textbox', { name: 'Action prompt' }), { target: { value: 'Use simpler words.' } })
     expect(screen.queryByRole('group', { name: 'Context Scope' })).not.toBeInTheDocument()
@@ -681,7 +659,9 @@ describe('App composition seam', () => {
     render(<App workspaceFileAccess={workspaceFileAccess} connectivityCapabilities={connectivityCapabilities} />)
     await user.click(await screen.findByRole('button', { name: 'Open restored document' }))
     await user.click(screen.getByRole('button', { name: 'Prompt Builder' }))
-    await user.click(await screen.findByRole('button', { name: 'Add Send to chat action' }))
+    await user.click(await screen.findByRole('button', { name: 'Add action' }))
+    await user.click(screen.getByRole('radio', { name: /Send to chat/ }))
+    await user.click(screen.getByRole('checkbox', { name: 'Consider whole document' }))
     fireEvent.change(screen.getByRole('textbox', { name: 'Action name' }), { target: { value: 'Discuss' } })
     fireEvent.change(screen.getByRole('textbox', { name: 'Action prompt' }), { target: { value: 'Discuss this passage.' } })
     await waitFor(() => expect(screen.getByRole('status', { name: 'Prompt save status' })).toHaveTextContent('Saved'))
@@ -708,19 +688,6 @@ describe('App composition seam', () => {
     act(() => chatPanelMock.mock.lastCall?.[0].onImmediateSelectionHandled())
 
     expect(chatPanelMock.mock.lastCall?.[0].pendingAttachments).toEqual([])
-    promptConfigStore.editAttachmentBudget('3')
-    await promptConfigStore.saveNow()
-    await act(async () => {
-      await editorPanelMock.mock.lastCall?.[0].onSendBubbleActionToChat(action.id, {
-        documentId: 'project/draft.md', documentName: 'draft.md', text: 'Too long.',
-      })
-    })
-    expect(chatPanelMock.mock.lastCall?.[0].immediateSelection).toBeNull()
-    expect(chatPanelMock.mock.lastCall?.[0].pendingAttachments).toEqual([])
-    expect(chatPanelMock.mock.lastCall?.[0].warning).toContain('3 character limit')
-    expect(suggestionStore.getState().suggestions).toEqual([])
-    promptConfigStore.editAttachmentBudget('180000')
-    await promptConfigStore.saveNow()
     promptConfigStore.removeBubbleAction(action.id)
     await promptConfigStore.saveNow()
   })
@@ -741,7 +708,9 @@ describe('App composition seam', () => {
     render(<App workspaceFileAccess={workspaceFileAccess} connectivityCapabilities={connectivityCapabilities} />)
     await user.click(await screen.findByRole('button', { name: 'Open restored document' }))
     await user.click(screen.getByRole('button', { name: 'Prompt Builder' }))
-    await user.click(await screen.findByRole('button', { name: 'Add Send to chat action' }))
+    await user.click(await screen.findByRole('button', { name: 'Add action' }))
+    await user.click(screen.getByRole('radio', { name: /Send to chat/ }))
+    await user.click(screen.getByRole('checkbox', { name: 'Consider whole document' }))
     fireEvent.change(screen.getByRole('textbox', { name: 'Action name' }), { target: { value: 'Discuss PDF' } })
     fireEvent.change(screen.getByRole('textbox', { name: 'Action prompt' }), { target: { value: 'Discuss this.' } })
     expect(screen.queryByRole('group', { name: 'Context Scope' })).not.toBeInTheDocument()
@@ -764,17 +733,6 @@ describe('App composition seam', () => {
     expect(workspaceFileAccess.readBinaryFile).toHaveBeenCalledWith('project/research.pdf')
     expect(extractPdfTextMock).toHaveBeenCalledOnce()
     act(() => chatPanelMock.mock.lastCall?.[0].onImmediateSelectionHandled())
-    promptConfigStore.editAttachmentBudget('30')
-    await promptConfigStore.saveNow()
-    await act(async () => {
-      await editorPanelMock.mock.lastCall?.[0].onSendPdfBubbleActionToChat(action.id, {
-        documentId: 'project/research.pdf', documentName: 'research.pdf', text: 'First local PDF fixture page.',
-      })
-    })
-    expect(chatPanelMock.mock.lastCall?.[0].immediateSelection).toBeNull()
-    expect(chatPanelMock.mock.lastCall?.[0].warning).toContain('30 character limit')
-    promptConfigStore.editAttachmentBudget('180000')
-    await promptConfigStore.saveNow()
     const pdfReadCount = vi.mocked(workspaceFileAccess.readBinaryFile).mock.calls.length
     await act(async () => {
       await editorPanelMock.mock.lastCall?.[0].onSendPdfBubbleActionToChat(action.id, {
@@ -1000,7 +958,7 @@ describe('App composition seam', () => {
     act(() => editorPanelMock.mock.lastCall?.[0].onAddSelectionToChat({
       documentId: 'project/draft.md', documentName: 'draft.md', text: 'x'.repeat(180_001),
     }))
-    expect(chatPanelMock.mock.lastCall?.[0].attachmentBlockMessage).toContain('attachment character limit')
+    expect(chatPanelMock.mock.lastCall?.[0].attachmentBlockMessage).toBeNull()
     act(() => chatPanelMock.mock.lastCall?.[0].onSendSelectionsImmediatelyChange(true))
     expect(editorPanelMock.mock.lastCall?.[0].sendSelectionsImmediately).toBe(true)
 
@@ -1027,9 +985,7 @@ describe('App composition seam', () => {
     act(() => editorPanelMock.mock.lastCall?.[0].onAddSelectionToChat({
       documentId: 'project/draft.md', documentName: 'draft.md', text: 'y'.repeat(180_001),
     }))
-    expect(chatPanelMock.mock.lastCall?.[0].immediateSelection).toBeNull()
-    expect(chatPanelMock.mock.lastCall?.[0].pendingAttachments).toHaveLength(2)
-    expect(chatPanelMock.mock.lastCall?.[0].warning).toContain('attachment character limit')
+    expect(chatPanelMock.mock.lastCall?.[0].immediateSelection?.text).toHaveLength(180_001)
   })
 
   it('keeps an editor selection when its source Document is also attached from Explorer', async () => {

@@ -22,7 +22,7 @@
 /* Reduce panel-body padding for explorer tree to maximize space */
 .panel--explorer .panel-body.rct-tree-container {
   padding: 0 0 16px;
-  margin: 12px 4px 12px 0;
+  margin: 12px var(--panel-scrollbar-gap) 12px 0;
   gap: 0;
   overscroll-behavior-y: none;
 }
@@ -242,9 +242,11 @@
   list-style: none;
 }
 
-.explorer-section + .explorer-section {
-  margin-top: 0;
-  padding-top: 0;
+.explorer-favorites::after,
+.explorer-section--files + .explorer-section--directories::before {
+  content: "";
+  display: block;
+  margin: 8px 12px;
   border-top: 1px solid var(--panel-border);
 }
 
@@ -254,16 +256,11 @@
   z-index: 1;
   min-height: 0;
   background: var(--panel-bg);
-  border-bottom: 1px solid var(--panel-border);
-}
-
-.explorer-favorites + .explorer-section {
-  border-top: 0;
 }
 
 .explorer-favorites .explorer-section__content {
   min-height: 0;
-  padding: 0 0 8px;
+  padding: 0;
 }
 
 .explorer-favorites__tiles {
@@ -410,7 +407,7 @@
 
 .explorer-section--files.explorer-section--expanded .explorer-section__content {
   max-height: calc(6 * (var(--rct-item-height) + 2px));
-  margin: 0 4px 4px 0;
+  margin: 0 var(--panel-scrollbar-gap) 4px 0;
   padding-right: 8px;
   overflow-y: auto;
 }
@@ -513,6 +510,10 @@ ul[data-tree-id] {
 
 .panel--explorer .rct-tree-item-title-container {
   padding-left: calc(var(--depthOffset, 0px) - 14px);
+}
+
+.panel--explorer .explorer-section--directories .rct-tree-item-title-container {
+  padding-left: calc(var(--depthOffset, 10px) - 2px);
 }
 
 /* RCT collapse/expand chevron */

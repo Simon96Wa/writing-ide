@@ -897,6 +897,24 @@ describe('EditorPanel AI Bubble Menu', () => {
     expect(textbox).toHaveTextContent('Simple words.')
   })
 
+  it('uses a one-off edit instruction for the selected Markdown text', async () => {
+    const user = userEvent.setup()
+    const onRunAiBubbleCommand = vi.fn()
+    renderEditorPanel('Difficult words.', {
+      isAiFeaturesEnabled: true, isAssistantAvailable: true, onRunAiBubbleCommand,
+    })
+    selectEditorText(await screen.findByRole('textbox', { name: /editor for draft\.md/i }), 'Difficult')
+    await user.click(await screen.findByRole('button', { name: 'Custom edit' }))
+    const input = screen.getByRole('textbox', { name: 'Edit instructions' })
+    expect(input).toHaveFocus()
+    await user.type(input, 'Simplify this')
+    await user.click(screen.getByRole('button', { name: 'Send edit instructions' }))
+    expect(onRunAiBubbleCommand).toHaveBeenCalledWith(
+      expect.objectContaining({ prompt: 'Simplify this', contextScope: 'selection' }),
+      expect.objectContaining({ selectedText: 'Difficult' }), expect.any(AbortSignal),
+    )
+  })
+
   it('sends a configured Chat action with the exact Markdown selection without starting a rewrite', async () => {
     const user = userEvent.setup()
     const onSendBubbleActionToChat = vi.fn()
@@ -933,6 +951,8 @@ describe('EditorPanel AI Bubble Menu', () => {
 
     const addToChat = await screen.findByRole('button', { name: 'Add to chat' })
     expect(addToChat).toBeEnabled()
+    expect(addToChat).toHaveAttribute('data-tooltip', 'Add to chat')
+    expect(addToChat).toHaveTextContent(/^$/)
     expect(screen.getByRole('button', { name: 'Correct' })).toBeDisabled()
     await user.click(addToChat)
 
@@ -1010,10 +1030,13 @@ describe('EditorPanel AI Bubble Menu', () => {
     expect(picker.querySelector('.chat-model-trigger-icon')).toBeInTheDocument()
     expect(correctButton).toHaveClass('editor-ai-bubble-menu-command')
 
+    textbox.focus()
     await user.click(picker)
+    expect(textbox).toHaveFocus()
     expect(screen.getByRole('menuitemradio', { name: 'Gemini 2.5 Flash (Standard)' })).toHaveAttribute('aria-checked', 'true')
 
     await user.click(screen.getByRole('menuitemradio', { name: 'Gemini 2.5 Pro' }))
+    expect(textbox).toHaveFocus()
     expect(onSelectModel).toHaveBeenCalledWith('gemini-2.5-pro')
   })
 
@@ -3552,6 +3575,35 @@ describe('EditorPanel tab state', () => {
     rerender(renderPanel(false))
     expect(screen.getByRole('toolbar', { name: 'Editor formatting toolbar' })).toBe(toolbar)
     expect(toolbar.closest('.editor-view-slot')).not.toHaveStyle({ width: 'calc((100% - var(--panel-handle-width)) * 0.5)' })
+  })
+
+  it('opens the Prompt Builder beside a document and focuses a new action from the bubble menu', async () => {
+    const user = userEvent.setup()
+    const openBuilder = vi.fn()
+    const document = createOpenTab('First document')
+    const builder = { id: 'writingi:prompt-builder', name: 'Prompt Builder', content: '', kind: 'prompt-builder' as const, isDirty: false, isPinned: true }
+    const renderPanel = (open: boolean) => <EditorPanel
+      openTabs={open ? [document, builder] : [document]}
+      activeTabId={open ? builder.id : document.id}
+      isAiFeaturesEnabled
+      onAddSelectionToChat={vi.fn()}
+      onOpenPromptBuilder={openBuilder}
+      panelSize={50}
+      onCloseTab={() => undefined}
+      onSelectTab={() => undefined}
+      onContentChange={() => undefined}
+    />
+    const { rerender } = render(renderPanel(false))
+    selectEditorText(await screen.findByRole('textbox', { name: /editor for draft\.md/i }), 'First')
+    fireEvent(window.document, new Event('selectionchange'))
+    const chat = await screen.findByRole('button', { name: 'Add to chat' })
+    expect(chat.nextElementSibling).toHaveAccessibleName('Add action')
+    await user.click(chat.nextElementSibling!)
+    expect(openBuilder).toHaveBeenCalledOnce()
+    rerender(renderPanel(true))
+    expect(screen.getByRole('textbox', { name: 'Action name' })).toHaveFocus()
+    expect(screen.getByRole('tablist', { name: 'Left group tabs' })).toHaveTextContent('draft.md')
+    expect(screen.getByRole('tablist', { name: 'Right group tabs' })).toHaveTextContent('Prompt Builder')
   })
 
   it('reorders tabs by dragging and restores their order offline', () => {
