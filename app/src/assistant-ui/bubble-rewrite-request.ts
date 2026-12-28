@@ -1,6 +1,5 @@
 import type { AiBubbleMenuCommand } from './ai-bubble-menu-commands'
 import type { AssistantSettings } from '../settings/store'
-import { DEFAULT_ATTACHMENT_BUDGET, getAttachmentBudgetError } from '../settings/prompt-config'
 import type { WritingiAttachmentSnapshot } from '../utils/chat-attachments'
 import {
   isRewriteSuggestionsData,
@@ -18,7 +17,6 @@ type BubbleRewriteRequestOptions = {
   selectionDocumentId?: string
   contextScope?: AiBubbleMenuCommand['contextScope']
   activeDocument?: WritingiAttachmentSnapshot
-  attachmentBudget?: number
   settings: AssistantSettings
   signal?: AbortSignal
   fetch?: BubbleRewriteFetch
@@ -49,7 +47,6 @@ export const requestBubbleRewrite = async ({
   selectionDocumentId,
   contextScope = 'selection',
   activeDocument,
-  attachmentBudget = DEFAULT_ATTACHMENT_BUDGET,
   settings,
   signal,
   fetch: fetchImplementation = globalThis.fetch,
@@ -64,8 +61,6 @@ export const requestBubbleRewrite = async ({
   } else if (contextScope !== 'selection' || activeDocument) {
     throw new Error('Invalid Bubble action Context Scope.')
   }
-  const budgetError = getAttachmentBudgetError(selectedText.length + (activeDocument?.text.length ?? 0), attachmentBudget)
-  if (budgetError) throw new Error(budgetError)
   const response = await fetchImplementation('/api/bubble-rewrite', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -77,7 +72,6 @@ export const requestBubbleRewrite = async ({
       context: contextScope === 'active-document'
         ? { selectedText, selectionDocumentId, activeDocument }
         : { selectedText },
-      attachmentBudget,
       settings,
     }),
   })

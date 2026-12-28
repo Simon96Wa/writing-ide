@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { requestBubbleRewrite } from './bubble-rewrite-request'
 
 describe('Bubble Rewrite Request', () => {
-  it('sends the complete matching Document as context while keeping the selection as target and counting both texts', async () => {
+  it('sends the complete matching Document as context while keeping the selection as target', async () => {
     const activeDocument = {
       version: 1 as const, id: 'document-1',
       source: { kind: 'active-document' as const, documentId: 'draft.md', documentKind: 'text' as const },
@@ -14,33 +14,16 @@ describe('Bubble Rewrite Request', () => {
     const options = {
       command: { id: 'custom:12345678-1234-4234-8234-123456789abc', prompt: 'Simplify.', responseMode: 'suggestions' as const, outputSchema: 'rewrite-suggestions-v1' as const },
       selectedText: 'draft', selectionDocumentId: 'draft.md', contextScope: 'active-document' as const,
-      activeDocument, attachmentBudget: 23, settings: { apiKey: 'test-key', modelId: 'gemini-3.1-flash' }, fetch: fetchMock,
+      activeDocument, settings: { apiKey: 'test-key', modelId: 'gemini-3.1-flash' }, fetch: fetchMock,
     }
 
-    await expect(requestBubbleRewrite(options)).rejects.toThrow('23 character limit')
-    expect(fetchMock).not.toHaveBeenCalled()
-
-    await requestBubbleRewrite({ ...options, attachmentBudget: 24 })
+    await requestBubbleRewrite(options)
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toMatchObject({
       contextScope: 'active-document',
       context: { selectedText: 'draft', selectionDocumentId: 'draft.md', activeDocument },
     })
     expect(JSON.parse(fetchMock.mock.calls[0][1].body).context.selectedText).toBe('draft')
   })
-  it('rejects a selection over the configured budget before fetching', async () => {
-    const fetchMock = vi.fn()
-    await expect(requestBubbleRewrite({
-      command: {
-        id: 'correct', prompt: 'Correct spelling.', responseMode: 'suggestions', outputSchema: 'rewrite-suggestions-v1',
-      },
-      selectedText: '123456',
-      attachmentBudget: 5,
-      settings: { apiKey: 'test-key', modelId: 'gemini-3.1-flash' },
-      fetch: fetchMock,
-    })).rejects.toThrow('Attachment snapshots exceed the 5 character limit.')
-    expect(fetchMock).not.toHaveBeenCalled()
-  })
-
   it('sends only the immutable selection snapshot and returns the final structured result', async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
       schema: 'rewrite-suggestions-v1',
@@ -89,7 +72,6 @@ describe('Bubble Rewrite Request', () => {
         command: 'correct',
         prompt: 'Correct grammar, spelling, and punctuation.',
         context: { selectedText: 'teh cat' },
-        attachmentBudget: 180000,
         settings: { apiKey: 'test-key', modelId: 'gemini-3.1-flash' },
       }),
     })

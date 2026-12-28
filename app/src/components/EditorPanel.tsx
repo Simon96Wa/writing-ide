@@ -1,3 +1,4 @@
+import { BubbleActionIcon } from './BubbleActionIcon'
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FocusEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import { Extension, type EditorEvents, type JSONContent } from '@tiptap/core'
 import { EditorContent, useEditor, useEditorState, type Editor } from '@tiptap/react'
@@ -13,16 +14,18 @@ import StarterKit from '@tiptap/starter-kit'
 import { TableOfContents, type TableOfContentData, type TableOfContentDataItem } from '@tiptap/extension-table-of-contents'
 import { Markdown } from '@tiptap/markdown'
 import { Group, Panel, Separator, type GroupImperativeHandle } from 'react-resizable-panels'
-import { chatTab, type OpenTab } from '../types/editor'
+import { chatTab, promptBuilderTab, type OpenTab } from '../types/editor'
 import { loadEditorSplit, saveEditorSplit } from '../types/layout'
 import type { FileNode } from '../types/file-system'
 import { isExplorerFavoriteEligible } from '../utils/explorer-semantic-model'
+import { promptConfigStore } from '../settings/prompt-config-store'
 import { PromptBuilder } from './PromptBuilder'
 import type { PrioritizedPdfHighlight } from '../types/chat'
 import { PdfViewerTab } from './PdfViewerTab'
 import { EditorNotice } from './EditorNotice'
 import { FloatingPopover } from './FloatingPopover'
 import type { AssistantModelOption } from '../assistant/model-catalog'
+import { SelectionChatButton } from './SelectionChatButton'
 import { GeminiModelPicker } from './GeminiModelPicker'
 import { getAppDeeplinkHash } from '../deeplinks'
 import { getSuggestionCardPlacement, type SuggestionCardPlacement } from './suggestionCardPlacement'
@@ -74,6 +77,7 @@ type TabEditorProps = {
   chatBubbleActions?: readonly BubbleAction[]
   onSendBubbleActionToChat?: (actionId: string, selection: EditorSelectionChatSource) => void
   selectionNavigation?: { requestId: string, passage: NonNullable<EditorSelectionChatSource['passage']> }
+  onAddAction?: () => void
   onAddSelectionToChat?: (selection: EditorSelectionChatSource) => void
   sendSelectionsImmediately?: boolean
   onSelectModel: (modelId: string) => void
@@ -193,9 +197,11 @@ function EditorTabButton({ tab, isActive, onClick, onDoubleClick, onKeyDown }: E
       onKeyDown={onKeyDown}
     >
       {tab.isDirty && <span className="tab-dirty" aria-hidden="true" />}
-      {tab === chatTab && (
-        <svg className="tab-chat-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
-          <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+      {(tab === chatTab || tab.kind === 'prompt-builder') && (
+        <svg className="tab-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+          {tab === chatTab
+            ? <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+            : <path d="M4 3h12l4 4v14H4z M8 11h8M8 15h8M8 19h5" />}
         </svg>
       )}
       <span ref={elementRef} className="tab-label">{displayName}</span>
@@ -1423,6 +1429,7 @@ const TabEditor = ({
   chatBubbleActions = [],
   onSendBubbleActionToChat,
   selectionNavigation,
+  onAddAction,
   onAddSelectionToChat,
   sendSelectionsImmediately = false,
   onSelectModel,
@@ -1453,6 +1460,7 @@ const TabEditor = ({
   const [lockedRanges, setLockedRanges] = useState<BubbleRewriteRequestStatus[]>([])
   const [requestStatusPositions, setRequestStatusPositions] = useState<Record<string, BubbleRewriteStatusPosition>>({})
   const [bubbleMenuSelection, setBubbleMenuSelection] = useState({ from: 0, to: 0 })
+  const [editInstruction, setEditInstruction] = useState<string | null>(null)
   const [chapterNavigationItems, setChapterNavigationItems] = useState<TableOfContentData>([])
   const [isChapterNavigationCollapsed, setIsChapterNavigationCollapsed] = useState(true)
   const [isChapterNavigationNarrow, setIsChapterNavigationNarrow] = useState(false)
@@ -1805,6 +1813,7 @@ const TabEditor = ({
         setBubbleMenuSelection((current) => (
           current.from === from && current.to === to ? current : { from, to }
         ))
+        setEditInstruction(null)
       }
       editor.on('selectionUpdate', handler)
       return () => {
@@ -1959,6 +1968,19 @@ const TabEditor = ({
       window.removeEventListener('resize', syncHoverPosition)
     }
   }, [suggestionCardPosition, activeSuggestion, activeSuggestionId, suggestions, tab.content])
+
+  const editButton = useRef<HTMLButtonElement>(null)
+  useLayoutEffect(() => {
+    const menu = editButton.current?.parentElement
+    if (!editor || !menu) return
+    const observer = new ResizeObserver(() => {
+      if (!editor.isDestroyed && menu.isConnected) {
+        editor.view.dispatch(editor.state.tr.setMeta('editorAiBubbleMenu', 'updatePosition'))
+      }
+    })
+    observer.observe(menu)
+    return () => observer.disconnect()
+  }, [editor, onRunAiBubbleCommand])
 
   const shouldShowAiBubbleMenu = useCallback(({ state }: { state: EditorState }) => (
     isActive
@@ -2382,21 +2404,24 @@ const TabEditor = ({
           pluginKey="editorAiBubbleMenu"
           className={`editor-ai-bubble-menu${selectionHasReservedRange ? ' is-reserved' : ''}`}
           shouldShow={shouldShowAiBubbleMenu}
-          options={{ shift: { crossAxis: true, padding: 8 } }}
+          options={{ shift: { crossAxis: true, padding: 8 }, onHide: () => setEditInstruction(null) }}
         >
-          <GeminiModelPicker
-            modelOptions={modelOptions}
-            selectedModelId={selectedModelId}
-            isDisabled={!isAssistantAvailable}
-            missingApiKeyMessage={missingApiKeyMessage}
-            onSelectModel={onSelectModel}
-            onOpenSettings={onOpenSettings}
-          />
+          <div onMouseDown={(event) => event.preventDefault()}>
+            <GeminiModelPicker
+              modelOptions={modelOptions}
+              selectedModelId={selectedModelId}
+              isDisabled={!isAssistantAvailable}
+              missingApiKeyMessage={missingApiKeyMessage}
+              onSelectModel={onSelectModel}
+              onOpenSettings={onOpenSettings}
+            />
+          </div>
           {onRunAiBubbleCommand ? bubbleCommands.map((command) => (
             <button
               key={command.id}
               type="button"
               className="editor-ai-bubble-menu-command"
+              data-tooltip={command.label}
               disabled={!isAssistantAvailable || isAtBubbleRewriteCapacity}
               aria-describedby={
                 isAtBubbleRewriteCapacity ? 'bubble-rewrite-capacity-message' : undefined
@@ -2404,6 +2429,7 @@ const TabEditor = ({
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => handleAiBubbleCommand(command)}
             >
+              <BubbleActionIcon mode="edit-text" />
               {command.label}
             </button>
           )) : null}
@@ -2412,27 +2438,74 @@ const TabEditor = ({
               key={action.id}
               type="button"
               className="editor-ai-bubble-menu-command"
+              data-tooltip={action.label}
               disabled={!isAssistantAvailable}
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => handleSendBubbleActionToChat(action.id)}
             >
+              <BubbleActionIcon mode="send-to-chat" />
               {action.label}
             </button>
           )) : null}
-          {onAddSelectionToChat ? (
-            <button
-              type="button"
-              className="editor-ai-bubble-menu-command"
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={handleAddSelectionToChat}
-            >
-              {sendSelectionsImmediately ? 'Send to chat' : 'Add to chat'}
-            </button>
-          ) : null}
           {isAtBubbleRewriteCapacity ? (
             <span id="bubble-rewrite-capacity-message" className="editor-ai-bubble-menu-capacity" role="status">
               Three of three corrections are running.
             </span>
+          ) : null}
+          {onRunAiBubbleCommand ? (
+            <button
+              type="button"
+              className="editor-ai-bubble-menu-command editor-ai-bubble-menu-chat"
+              ref={editButton}
+              aria-label="Custom edit"
+              data-tooltip="Write your own edit instructions"
+              aria-expanded={editInstruction !== null}
+              disabled={!isAssistantAvailable || isAtBubbleRewriteCapacity}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => setEditInstruction(editInstruction === null ? '' : null)}
+            >
+              <svg aria-hidden="true" width="16" height="16" fill="currentColor" viewBox="0 0 16 16">
+                <path d="M15.502 1.94a.5.5 0 0 1 0 .706L14.459 3.69l-2-2L13.502.646a.5.5 0 0 1 .707 0l1.293 1.293zm-1.75 2.456-2-2L4.939 9.21a.5.5 0 0 0-.121.196l-.805 2.414a.25.25 0 0 0 .316.316l2.414-.805a.5.5 0 0 0 .196-.12l6.813-6.814z" />
+                <path fillRule="evenodd" d="M1 13.5A1.5 1.5 0 0 0 2.5 15h11a1.5 1.5 0 0 0 1.5-1.5v-6a.5.5 0 0 0-1 0v6a.5.5 0 0 1-.5.5h-11a.5.5 0 0 1-.5-.5v-11a.5.5 0 0 1 .5-.5H9a.5.5 0 0 0 0-1H2.5A1.5 1.5 0 0 0 1 2.5z" />
+              </svg>
+            </button>
+          ) : null}
+          {onAddSelectionToChat ? (
+            <SelectionChatButton onAddAction={onAddAction} sendSelectionsImmediately={sendSelectionsImmediately} onClick={handleAddSelectionToChat} />
+          ) : null}
+          {editInstruction !== null ? (
+            <form className="bubble-edit-instruction" onSubmit={(event) => {
+              event.preventDefault()
+              const prompt = editInstruction.trim()
+              if (!prompt) return
+              handleAiBubbleCommand({ ...AI_BUBBLE_MENU_COMMANDS[0], id: 'custom-edit', label: 'Custom edit', prompt })
+            }}>
+              <textarea
+                autoFocus
+                className="chat-textarea"
+                rows={1}
+                aria-label="Edit instructions"
+                placeholder="How should the selection change?"
+                value={editInstruction}
+                onChange={(event) => setEditInstruction(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.nativeEvent.isComposing) return
+                  if (event.key === 'Escape') {
+                    event.preventDefault()
+                    setEditInstruction(null)
+                    editor.commands.focus()
+                  } else if (event.key === 'Enter' && !event.shiftKey) {
+                    event.preventDefault()
+                    event.currentTarget.form?.requestSubmit()
+                  }
+                }}
+              />
+              <button type="submit" className="chat-send" aria-label="Send edit instructions" disabled={!editInstruction.trim() || !isAssistantAvailable || isAtBubbleRewriteCapacity}>
+                <svg aria-hidden="true" width="18" height="18" viewBox="0 0 20 20" fill="currentColor">
+                  <path d="M16.25 10 4.5 4.75 8 10l-3.5 5.25L16.25 10Z" />
+                </svg>
+              </button>
+            </form>
           ) : null}
         </BubbleMenu>
       ) : null}
@@ -2568,6 +2641,7 @@ type EditorPanelProps = {
   tabSaveStates?: Record<string, 'saving' | 'saved' | 'error' | 'paused'>
   onSaveAndCloseTabs?: () => void | Promise<unknown>
   onSaveAndCloseTab?: (tabId: string) => void | Promise<unknown>
+  onOpenPromptBuilder?: () => void
   onSelectTab: (tabId: string) => void
   onLockTab?: (tabId: string) => void
   onContentChange: (tabId: string, content: string) => void
@@ -2684,6 +2758,7 @@ export function EditorPanel({
   tabSaveStates = {},
   onSaveAndCloseTabs,
   onSaveAndCloseTab,
+  onOpenPromptBuilder,
   onSelectTab,
   onLockTab,
   onContentChange,
@@ -2741,11 +2816,26 @@ export function EditorPanel({
   const previousPersistenceScope = useRef(persistSplitLayout)
   const hasChat = Boolean(chatView)
   const [hadChat, setHadChat] = useState(initialSplit?.chatOpen ?? false)
+  const [newActionId, setNewActionId] = useState<string>()
+  const hasPromptBuilder = documents.some((tab) => tab.kind === 'prompt-builder')
+  const [hadPromptBuilder, setHadPromptBuilder] = useState(initialSplit?.tabOrder?.includes(promptBuilderTab.id) ?? false)
   // Assign the new Chat before remembering the active tab of either group.
   if (hasChat !== hadChat && !isInitialWorkspaceRestorePending) {
     setHadChat(hasChat)
     if (hasChat && !rightTabIds.includes(chatTab.id)) setRightTabIds([...rightTabIds, chatTab.id])
   }
+  if (hasPromptBuilder !== hadPromptBuilder && !isInitialWorkspaceRestorePending) {
+    setHadPromptBuilder(hasPromptBuilder)
+    if (!hasPromptBuilder) setNewActionId(undefined)
+    const builder = documents.find((tab) => tab.kind === 'prompt-builder')
+    if (builder && !rightTabIds.includes(builder.id)) setRightTabIds((ids) => [...ids, builder.id])
+  }
+  const handleAddAction = () => {
+    if (hasPromptBuilder) onSelectTab(promptBuilderTab.id)
+    else onOpenPromptBuilder?.()
+    setNewActionId(promptConfigStore.addBubbleAction())
+  }
+
   // Keep mounted views in document order when the tab strip is rearranged.
   const views = useMemo(() => hasChat ? [...documents, chatTab] : documents, [documents, hasChat])
   const openTabs = useMemo(() => {
@@ -2806,11 +2896,11 @@ export function EditorPanel({
     if (isInitialWorkspaceRestorePending) return
     setRightTabIds((ids) => {
       const current = ids.filter((id) => openTabs.some((tab) => tab.id === id))
-      // A lone Chat keeps its default side for the first Document.
-      if (current.length === openTabs.length && documents.length) return []
+      // Utility tabs keep their default side until a Document opens.
+      if (current.length === openTabs.length && documents.some((tab) => tab.kind !== 'prompt-builder')) return []
       return current.length === ids.length ? ids : current
     })
-  }, [isInitialWorkspaceRestorePending, openTabs, hasChat, documents.length])
+  }, [isInitialWorkspaceRestorePending, openTabs, documents])
   useEffect(() => {
     if (isInitialWorkspaceRestorePending) return
     const ids = openTabs.map((tab) => tab.id)
@@ -2824,8 +2914,10 @@ export function EditorPanel({
       setRightTabIds(restored?.rightTabIds.map((id) => restoredDocumentIds?.[id] ?? id) ?? (hasChat ? [chatTab.id] : []))
       setLeftActiveTabId(restored?.leftActiveTabId ? restoredDocumentIds?.[restored.leftActiveTabId] ?? restored.leftActiveTabId : activeTabId)
       setRightActiveTabId(restored?.rightActiveTabId ? restoredDocumentIds?.[restored.rightActiveTabId] ?? restored.rightActiveTabId : null)
-      setSplitWidth(restored?.leftWidth ?? 50)
-      setSavedSplitWidth(restored?.leftWidth ?? 50)
+      const width = restored?.leftWidth ?? 50
+      splitGroupRef.current?.setLayout({ 'editor-left': width, 'editor-right': 100 - width })
+      setSplitWidth(width)
+      setSavedSplitWidth(width)
       return
     }
     if (!persistSplitLayout || isInitialWorkspaceRestorePending) return
@@ -3185,7 +3277,7 @@ export function EditorPanel({
                 {tab === chatTab
                   ? chatView
                   : tab.kind === 'prompt-builder'
-                  ? <div className={`editor-tab-content ${isVisible ? 'is-active' : ''}`} hidden={!isVisible}><PromptBuilder /></div>
+                  ? <div className={`editor-tab-content editor-tab-content--prompt-builder ${isVisible ? 'is-active' : ''}`} hidden={!isVisible}><PromptBuilder newActionId={newActionId} /></div>
                   : tab.kind === 'pdf'
                   ? <PdfViewerTab
                       tab={tab}
@@ -3204,6 +3296,13 @@ export function EditorPanel({
                       onSaveTab={onSaveTab}
                       isSaving={tabSaveStates[tab.id] === 'saving'}
                       isAiFeaturesEnabled={isAiFeaturesEnabled}
+                      isAssistantAvailable={isAssistantAvailable}
+                      modelOptions={modelOptions}
+                      selectedModelId={selectedModelId}
+                      missingApiKeyMessage={missingApiKeyMessage}
+                      onSelectModel={onSelectModel}
+                      onOpenSettings={onOpenSettings}
+                      onAddAction={onOpenPromptBuilder ? handleAddAction : undefined}
                       onAddSelectionToChat={onAddPdfSelectionToChat}
                       chatBubbleActions={chatBubbleActions}
                       onSendBubbleActionToChat={onSendPdfBubbleActionToChat}
@@ -3226,6 +3325,7 @@ export function EditorPanel({
                         chatBubbleActions={chatBubbleActions}
                         onSendBubbleActionToChat={onSendBubbleActionToChat}
                         selectionNavigation={sourceNavigation?.documentId === tab.id ? sourceTarget?.editorSelection : undefined}
+                        onAddAction={onOpenPromptBuilder ? handleAddAction : undefined}
                         onAddSelectionToChat={onAddSelectionToChat}
                         sendSelectionsImmediately={sendSelectionsImmediately}
                         onSelectModel={onSelectModel}

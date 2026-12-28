@@ -1,5 +1,5 @@
 import { parseDocument, stringify } from 'yaml'
-import { areValidBubbleActions, areValidSlashCommands, getSlashCommandNameError, isCustomBubbleActionId, isValidAttachmentBudget, resolveStoredPromptConfig, type PromptConfig } from './prompt-config'
+import { areValidBubbleActions, areValidSlashCommands, getSlashCommandNameError, isCustomBubbleActionId, resolveStoredPromptConfig, type PromptConfig } from './prompt-config'
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -20,7 +20,6 @@ export const parsePromptConfigMarkdown = (markdown: string): PromptConfig => {
   for (const key of ['chatSystemPrompt', 'editPrompt', 'correctPrompt'] as const) {
     if (typeof value[key] !== 'string' || !value[key].trim()) throw new Error(`${key} must be a non-empty string.`)
   }
-  if (!isValidAttachmentBudget(value.attachmentBudget)) throw new Error('attachmentBudget must be a positive whole number.')
   if (!Array.isArray(value.bubbleActions)) throw new Error('bubbleActions must be a list.')
   if (!Array.isArray(value.slashCommands)) throw new Error('slashCommands must be a list.')
 

@@ -10,7 +10,6 @@ import {
   sanitizeRewriteSuggestionsOutput,
   verifyPdfCitations,
 } from './chat-server.ts'
-import { DEFAULT_ATTACHMENT_BUDGET } from '../src/settings/prompt-config.ts'
 import * as provider from './provider.ts'
 import { createFakeLanguageModel } from './fake-language-model.ts'
 import {
@@ -309,82 +308,21 @@ describe('AI SDK native chat server', () => {
     expect(streamText).not.toContain('<suggestions>')
   })
 
-  it('rejects an over-budget attachment request before provider handling', async () => {
-    const response = await handleChatRequest(new Request('http://localhost/api/chat', {
-      method: 'POST',
-      body: JSON.stringify({
-        messages: [{
-          id: 'user-attachment',
-          role: 'user',
-          parts: [{
-            type: WRITINGI_ATTACHMENT_DATA_PART_TYPE,
-            data: {
-              version: 1,
-              id: 'attachment-large',
-              source: {
-                kind: 'active-document',
-                documentId: 'project/large.md',
-                documentKind: 'text',
-              },
-              label: 'large.md',
-              text: 'A'.repeat(DEFAULT_ATTACHMENT_BUDGET + 1),
-            },
-          }],
-        }],
-      }),
-    }))
-
-    expect(response.status).toBe(400)
-    await expect(response.json()).resolves.toEqual({
-      detail: 'Attachment snapshots exceed the 180,000 character limit.',
-    })
-  })
-
-  it('accepts old attachments while enforcing the latest message budget at the server entry', async () => {
+  it('accepts large attachments at the server entry', async () => {
     process.env.AI_WRITING_IDE_FAKE_GEMINI = '1'
     const response = await handleChatRequest(new Request('http://localhost/api/chat', {
       method: 'POST',
       body: JSON.stringify({
-        attachmentBudget: 5,
         messages: [
-          buildActiveDocumentMessage('Older attachment exceeds this request budget.', 'user-old'),
+          buildActiveDocumentMessage('Older attachment.', 'user-old'),
           { id: 'assistant-1', role: 'assistant', parts: [{ type: 'text', text: 'Earlier answer' }] },
-          buildActiveDocumentMessage('12345', 'user-new'),
+          buildActiveDocumentMessage('A'.repeat(180_001), 'user-new'),
         ],
       }),
     }))
 
     expect(response.status).toBe(200)
     await response.text()
-  })
-
-  it('rejects an oversized Bubble Rewrite selection before model execution', async () => {
-    const response = await handleBubbleRewriteRequest(new Request('http://localhost/api/bubble-rewrite', {
-      method: 'POST',
-      body: JSON.stringify({
-        command: 'correct',
-        prompt: 'Correct spelling.',
-        context: { selectedText: '123456' },
-        attachmentBudget: 5,
-      }),
-    }))
-
-    expect(response.status).toBe(400)
-    await expect(response.json()).resolves.toEqual({
-      detail: 'Attachment snapshots exceed the 5 character limit.',
-    })
-  })
-
-  it('rejects an invalid attachment budget at the Chat entry', async () => {
-    const response = await handleChatRequest(new Request('http://localhost/api/chat', {
-      method: 'POST',
-      body: JSON.stringify({ attachmentBudget: null, messages: [buildActiveDocumentMessage('Text')] }),
-    }))
-
-    expect(response.status).toBe(400)
-    await expect(response.json()).resolves.toEqual({
-      detail: 'Attachment character budget must be a positive whole number.',
-    })
   })
 
   it('generates a concise persisted-session title using the selected server model contract', async () => {
@@ -501,10 +439,10 @@ describe('AI SDK native chat server', () => {
     })
   })
 
-  it('accepts a configured Bubble edit command and rejects invalid command identities', async () => {
+  it.each(['custom-edit', 'custom:12345678-1234-4234-8234-123456789abc'])('accepts Bubble edit %s and rejects invalid command identities', async (command) => {
     process.env.AI_WRITING_IDE_FAKE_GEMINI = '1'
     const body = {
-      command: 'custom:12345678-1234-4234-8234-123456789abc',
+      command,
       prompt: 'Use simpler words.',
       context: { selectedText: 'Beispiel Satz.' },
     }
@@ -547,9 +485,6 @@ describe('AI SDK native chat server', () => {
     await expect(post({ ...body, contextScope: 'workspace-context' })).rejects.toMatchObject({ status: 400 })
     await expect(post({ ...body, context: { ...body.context, activeDocument: { ...body.context.activeDocument, source: { ...body.context.activeDocument.source, documentId: 'other.md' } } } })).rejects.toMatchObject({ status: 400 })
     await expect(post({ ...body, contextScope: 'selection' })).rejects.toMatchObject({ status: 400 })
-    const overBudget = await post({ ...body, attachmentBudget: body.context.selectedText.length })
-    expect(overBudget.status).toBe(400)
-    await expect(overBudget.json()).resolves.toMatchObject({ detail: expect.stringContaining('character limit') })
   })
 
   it('returns an empty final result when Correct finds no valid correction', async () => {

@@ -31,7 +31,7 @@ describe('support gate', () => {
     ).toBe('safari')
   })
 
-  it('blocks unsupported browsers at every viewport width', () => {
+  it('identifies browsers without supported file access', () => {
     expect(
       getAppSupportState({
         userAgent:
@@ -55,7 +55,7 @@ describe('support gate', () => {
     })
   })
 
-  it('allows Chrome and Edge at every viewport width', () => {
+  it('identifies Chrome and Edge as supporting file access', () => {
     expect(
       getAppSupportState({
         userAgent:

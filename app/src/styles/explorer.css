@@ -22,7 +22,7 @@
 /* Reduce panel-body padding for explorer tree to maximize space */
 .panel--explorer .panel-body.rct-tree-container {
   padding: 0 0 16px;
-  margin: 12px 4px 12px 0;
+  margin: 12px var(--panel-scrollbar-gap) 12px 0;
   gap: 0;
   overscroll-behavior-y: none;
 }
@@ -242,9 +242,11 @@
   list-style: none;
 }
 
-.explorer-section + .explorer-section {
-  margin-top: 0;
-  padding-top: 0;
+.explorer-favorites::after,
+.explorer-section--files + .explorer-section--directories::before {
+  content: "";
+  display: block;
+  margin: 8px 12px;
   border-top: 1px solid var(--panel-border);
 }
 
@@ -254,16 +256,11 @@
   z-index: 1;
   min-height: 0;
   background: var(--panel-bg);
-  border-bottom: 1px solid var(--panel-border);
-}
-
-.explorer-favorites + .explorer-section {
-  border-top: 0;
 }
 
 .explorer-favorites .explorer-section__content {
   min-height: 0;
-  padding: 0 0 8px;
+  padding: 0;
 }
 
 .explorer-favorites__tiles {
@@ -410,7 +407,7 @@
 
 .explorer-section--files.explorer-section--expanded .explorer-section__content {
   max-height: calc(6 * (var(--rct-item-height) + 2px));
-  margin: 0 4px 4px 0;
+  margin: 0 var(--panel-scrollbar-gap) 4px 0;
   padding-right: 8px;
   overflow-y: auto;
 }
@@ -428,15 +425,8 @@
   min-height: 20px;
 }
 
-.explorer-toast {
-  margin: 0 16px 4px 0;
-  padding: 10px 12px;
-  border-radius: 10px;
-  background: #fff1e0;
-  border: 1px solid #f3c79f;
-  color: #7a3f0f;
-  font-size: 12px;
-  align-self: flex-end;
+.panel--explorer .editor-notice {
+  margin: 0 8px 8px 12px;
 }
 
 .explorer-rename-form {
@@ -522,6 +512,10 @@ ul[data-tree-id] {
   padding-left: calc(var(--depthOffset, 0px) - 14px);
 }
 
+.panel--explorer .explorer-section--directories .rct-tree-item-title-container {
+  padding-left: calc(var(--depthOffset, 10px) - 2px);
+}
+
 /* RCT collapse/expand chevron */
 .rct-tree-item-arrow {
   flex-shrink: 0;
@@ -552,11 +546,14 @@ ul[data-tree-id] {
   color: inherit !important;
 }
 
+.panel--explorer .rct-tree-root {
+  --rct-color-nonfocustree-item-focused-border: transparent;
+  --rct-color-focustree-item-focused-border: transparent;
+}
+
 .rct-tree-root.rct-tree-root-focus .rct-tree-item-title-container-focused {
   background: rgba(249, 115, 22, 0.1);
   border-radius: 4px;
-  outline: 2px solid var(--focus);
-  outline-offset: -2px;
 }
 
 .panel--explorer .rct-tree-root .rct-tree-item-title-container.explorer-tree-item-title-container--editing {
@@ -896,6 +893,12 @@ ul[data-tree-id] {
   border-radius: 8px;
   font-size: 13px;
   box-shadow: none;
+}
+
+.panel--explorer .explorer-section__empty-picker .editor-notice {
+  box-sizing: border-box;
+  flex: 1 0 100%;
+  margin: 0;
 }
 
 .panel--explorer .panel-empty-actions {

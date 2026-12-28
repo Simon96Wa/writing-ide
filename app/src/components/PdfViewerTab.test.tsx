@@ -515,6 +515,25 @@ describe('PdfViewerTab', () => {
     expect(saveDocument).not.toHaveBeenCalled()
   })
 
+  it('changes the shared model from the PDF selection menu and retains the selection for chat', async () => {
+    const user = userEvent.setup()
+    const onSelectModel = vi.fn()
+    const onAddSelectionToChat = vi.fn()
+    render(<PdfViewerTab tab={tab('selection.pdf')} isActive isAiFeaturesEnabled isAssistantAvailable
+      modelOptions={[{ id: 'flash', label: 'Flash', shortLabel: 'Flash' }, { id: 'pro', label: 'Pro', shortLabel: 'Pro' }]}
+      selectedModelId="flash" onSelectModel={onSelectModel} onAddSelectionToChat={onAddSelectionToChat} />)
+    await screen.findByLabelText('PDF reader for selection.pdf')
+    fireEvent.mouseUp(appendSelectionTarget('Selected PDF text.'))
+    const menu = await screen.findByRole('toolbar', { name: 'PDF selection menu' })
+    const picker = within(menu).getByRole('button', { name: 'Gemini model' })
+    expect(picker.compareDocumentPosition(within(menu).getByRole('button', { name: 'Add to chat' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    await user.click(picker)
+    await user.click(screen.getByRole('menuitemradio', { name: 'Pro' }))
+    expect(onSelectModel).toHaveBeenCalledWith('pro')
+    await user.click(within(menu).getByRole('button', { name: 'Add to chat' }))
+    expect(onAddSelectionToChat).toHaveBeenCalledWith(expect.objectContaining({ text: 'Selected PDF text.' }))
+  })
+
   it('gates the PDF selection menu to copy-permitted text selections inside the active reader', async () => {
     getPermissions.mockResolvedValueOnce(new Set([8, 4]))
     const { rerender } = render(
@@ -2016,16 +2035,27 @@ describe('PdfViewerTab', () => {
   })
 
   it('offers configured Chat actions for a PDF text selection without changing the PDF', async () => {
+    const onAddAction = vi.fn()
     const user = userEvent.setup()
     const onSendBubbleActionToChat = vi.fn()
     const action = { id: 'custom:12345678-1234-4234-8234-123456789abc', label: 'Discuss', prompt: 'Discuss this.', mode: 'send-to-chat' as const, contextScope: 'active-document' as const }
     render(<PdfViewerTab tab={tab('selection.pdf')} isActive isAiFeaturesEnabled
-      chatBubbleActions={[action]} onSendBubbleActionToChat={onSendBubbleActionToChat} />)
+      chatBubbleActions={[action]} onSendBubbleActionToChat={onSendBubbleActionToChat} onAddSelectionToChat={vi.fn()} onAddAction={onAddAction} />)
     await screen.findByLabelText('PDF reader for selection.pdf')
     const text = 'Exact PDF passage.'
     fireEvent.mouseUp(appendSelectionTarget(text))
-    const button = within(await screen.findByRole('toolbar', { name: 'PDF selection menu' })).getByRole('button', { name: 'Discuss' })
-    await user.click(button)
+    const menu = await screen.findByRole('toolbar', { name: 'PDF selection menu' })
+    expect(within(menu).getByRole('button', { name: 'Discuss' })).toBeVisible()
+    const chat = within(menu).getByRole('button', { name: 'Add to chat' })
+    const addAction = within(menu).getByRole('button', { name: 'Add action' })
+    expect(chat.nextElementSibling).toBe(addAction)
+    expect(menu.lastElementChild).toBe(addAction)
+    expect(chat).toHaveAttribute('data-tooltip', 'Add to chat')
+    await user.click(addAction)
+    expect(onAddAction).toHaveBeenCalledOnce()
+    fireEvent.mouseUp(appendSelectionTarget(text))
+    const reopened = await screen.findByRole('toolbar', { name: 'PDF selection menu' })
+    await user.click(within(reopened).getByRole('button', { name: 'Discuss' }))
     expect(onSendBubbleActionToChat).toHaveBeenCalledWith(action.id, {
       documentId: 'selection.pdf', documentName: 'selection.pdf', text,
     })

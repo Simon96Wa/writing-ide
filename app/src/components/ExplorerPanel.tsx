@@ -50,6 +50,7 @@ import {
   isContextMenuKeyboardEvent,
   type ContextMenuAction,
 } from './ContextMenu'
+import { EditorNotice } from './EditorNotice'
 
 const OPEN_FOLDERS_KEY = 'explorer-open-folders'
 const EXPLORER_SECTION_STATE_KEY = 'explorer-section-state'
@@ -322,9 +323,11 @@ type ExplorerPanelProps = {
   workspaceCapabilities?: WorkspaceCapabilities
   status: 'idle' | 'loading' | 'ready' | 'error'
   message: string | null
+  onDismissMessage?: () => void
   checkedFiles: Set<string>
   activeFileId: string | null
   panelSize: number
+  fileAccessSupported?: boolean
   onPickFolder: () => void
   onPickFile?: () => void
   onOpenExampleProject?: () => void
@@ -352,9 +355,11 @@ export function ExplorerPanel({
   workspaceCapabilities = getWorkspaceCapabilities(workspaceMode),
   status,
   message,
+  onDismissMessage,
   checkedFiles,
   activeFileId,
   panelSize,
+  fileAccessSupported = true,
   onPickFolder,
   onPickFile = () => undefined,
   onOpenExampleProject = () => undefined,
@@ -1389,13 +1394,16 @@ export function ExplorerPanel({
       <button
         type="button"
         className="action-button"
-        disabled={status === 'loading'}
+        disabled={status === 'loading' || !fileAccessSupported}
         onClick={isFilesSection ? onPickFile : onPickFolder}
       >
         {isFilesSection ? <OpenFileIcon /> : <OpenFolderIcon />}
         {isFilesSection ? 'Open a file' : 'Open a directory'}
       </button>
       <span>{isFilesSection ? 'PDF or Markdown from your computer' : 'Choose a folder from your computer'}</span>
+      {!fileAccessSupported ? (
+        <EditorNotice message="Opening files and directories requires a Chromium-based browser." />
+      ) : null}
     </div>
   )
 
@@ -1443,11 +1451,7 @@ export function ExplorerPanel({
           {headerContent}
         </div>
         <div className="panel-body panel-body--empty-state rct-tree-container">
-          {message ? (
-            <div className="panel-message" role="status">
-              {message}
-            </div>
-          ) : null}
+          {message ? <EditorNotice key={message} message={message} onDismiss={onDismissMessage} /> : null}
           {searchQuery.trim() ? searchResultsView : favoritesSection}
           {!searchQuery.trim() ? (
           <>
@@ -1479,7 +1483,7 @@ export function ExplorerPanel({
                     className="action-button action-button--icon action-button--ghost explorer-section__open-button"
                     aria-label={pickerLabel}
                     data-tooltip={pickerLabel}
-                    disabled={status === 'loading'}
+                    disabled={status === 'loading' || !fileAccessSupported}
                     onClick={isFilesSection ? onPickFile : onPickFolder}
                   >
                     {isFilesSection ? <OpenFileIcon /> : <OpenFolderIcon />}
@@ -1560,7 +1564,7 @@ export function ExplorerPanel({
             className="action-button action-button--icon action-button--ghost explorer-section__open-button"
             aria-label={pickerLabel}
             data-tooltip={pickerLabel}
-            disabled={status === 'loading'}
+            disabled={status === 'loading' || !fileAccessSupported}
             onClick={(event) => {
               event.stopPropagation()
               if (isFilesSection) onPickFile()
@@ -1690,16 +1694,8 @@ export function ExplorerPanel({
         onKeyDown={handleExplorerKeyboardContextMenu}
         onContextMenu={handleDirectorySectionWhitespaceContextMenu}
       >
-        {message ? (
-          <div className="panel-message" role="status">
-            {message}
-          </div>
-        ) : null}
-        {toastMessage ? (
-          <div className="explorer-toast" role="status" aria-live="polite">
-            {toastMessage}
-          </div>
-        ) : null}
+        {message ? <EditorNotice key={message} message={message} onDismiss={onDismissMessage} /> : null}
+        {toastMessage ? <EditorNotice key={toastMessage} message={toastMessage} onDismiss={() => setToastMessage(null)} /> : null}
         {searchQuery.trim() ? searchResultsView : favoritesSection}
         {!searchQuery.trim() && mergedTreeData ? (
           <>

@@ -1,4 +1,4 @@
-import { areValidBubbleActions, areValidSlashCommands, DEFAULT_PROMPT_CONFIG, isValidAttachmentBudget, resolveStoredPromptConfig, type BubbleAction, type PromptConfig, type SlashCommand } from './prompt-config'
+import { areValidBubbleActions, areValidSlashCommands, DEFAULT_PROMPT_CONFIG, resolveStoredPromptConfig, type BubbleAction, type PromptConfig, type SlashCommand } from './prompt-config'
 import { exportPromptConfigMarkdown, parsePromptConfigMarkdown } from './prompt-config-exchange'
 
 const DATABASE_NAME = 'ai-writing-ide-prompt-config'
@@ -7,13 +7,7 @@ const RECORD_KEY = 'active'
 const SAVE_DELAY_MS = 500
 
 type Status = 'loading' | 'saved' | 'pending' | 'invalid' | 'error'
-type State = { active: PromptConfig; draft: string; editDraft: string; correctDraft: string; budgetDraft: string; bubbleActionDrafts: BubbleAction[]; slashCommandDrafts: SlashCommand[]; status: Status; exchangeMessage: string | null }
-
-const parseBudgetDraft = (value: string): number | null => {
-  if (!/^[0-9]+$/.test(value)) return null
-  const budget = Number(value)
-  return isValidAttachmentBudget(budget) ? budget : null
-}
+type State = { active: PromptConfig; draft: string; editDraft: string; correctDraft: string; bubbleActionDrafts: BubbleAction[]; slashCommandDrafts: SlashCommand[]; status: Status; exchangeMessage: string | null }
 
 const openDatabase = (): Promise<IDBDatabase> => new Promise((resolve, reject) => {
   const request = indexedDB.open(DATABASE_NAME, 1)
@@ -71,7 +65,6 @@ export const createPromptConfigStore = () => {
     draft: DEFAULT_PROMPT_CONFIG.chatSystemPrompt,
     editDraft: DEFAULT_PROMPT_CONFIG.editPrompt,
     correctDraft: DEFAULT_PROMPT_CONFIG.correctPrompt,
-    budgetDraft: String(DEFAULT_PROMPT_CONFIG.attachmentBudget),
     bubbleActionDrafts: [],
     slashCommandDrafts: [],
     status: 'loading',
@@ -101,7 +94,6 @@ export const createPromptConfigStore = () => {
     draft: active.chatSystemPrompt,
     editDraft: active.editPrompt,
     correctDraft: active.correctPrompt,
-    budgetDraft: String(active.attachmentBudget),
     bubbleActionDrafts: active.bubbleActions,
     slashCommandDrafts: active.slashCommands,
     status: 'saved',
@@ -123,14 +115,13 @@ export const createPromptConfigStore = () => {
   const saveNow = async (): Promise<void> => {
     if (timer) clearTimeout(timer)
     timer = null
-    const { draft, editDraft, correctDraft, budgetDraft, bubbleActionDrafts, slashCommandDrafts } = state
-    const attachmentBudget = parseBudgetDraft(budgetDraft)
-    if (!draft.trim() || !editDraft.trim() || !correctDraft.trim() || attachmentBudget === null || !areValidBubbleActions(bubbleActionDrafts) || !areValidSlashCommands(slashCommandDrafts)) {
+    const { draft, editDraft, correctDraft, bubbleActionDrafts, slashCommandDrafts } = state
+    if (!draft.trim() || !editDraft.trim() || !correctDraft.trim() || !areValidBubbleActions(bubbleActionDrafts) || !areValidSlashCommands(slashCommandDrafts)) {
       publish({ ...state, status: 'invalid' })
       return
     }
     const savedRevision = revision
-    const next: PromptConfig = { version: 1, chatSystemPrompt: draft, editPrompt: editDraft, correctPrompt: correctDraft, attachmentBudget, bubbleActions: bubbleActionDrafts, slashCommands: slashCommandDrafts }
+    const next: PromptConfig = { version: 1, chatSystemPrompt: draft, editPrompt: editDraft, correctPrompt: correctDraft, bubbleActions: bubbleActionDrafts, slashCommands: slashCommandDrafts }
     const write = queueWrite(() => writeConfig(next))
     try {
       await write
@@ -140,11 +131,11 @@ export const createPromptConfigStore = () => {
     }
   }
 
-  const editField = (field: 'draft' | 'editDraft' | 'correctDraft' | 'budgetDraft' | 'bubbleActionDrafts' | 'slashCommandDrafts', value: string | BubbleAction[] | SlashCommand[]) => {
+  const editField = (field: 'draft' | 'editDraft' | 'correctDraft' | 'bubbleActionDrafts' | 'slashCommandDrafts', value: string | BubbleAction[] | SlashCommand[]) => {
     revision += 1
     if (timer) clearTimeout(timer)
     const next = { ...state, [field]: value }
-    const valid = Boolean(next.draft.trim() && next.editDraft.trim() && next.correctDraft.trim() && parseBudgetDraft(next.budgetDraft) !== null && areValidBubbleActions(next.bubbleActionDrafts) && areValidSlashCommands(next.slashCommandDrafts))
+    const valid = Boolean(next.draft.trim() && next.editDraft.trim() && next.correctDraft.trim() && areValidBubbleActions(next.bubbleActionDrafts) && areValidSlashCommands(next.slashCommandDrafts))
     publish({ ...next, status: valid ? 'pending' : 'invalid', exchangeMessage: null })
     if (valid) timer = setTimeout(() => { void saveNow() }, SAVE_DELAY_MS)
   }
@@ -203,13 +194,12 @@ export const createPromptConfigStore = () => {
     },
     edit: (value: string) => editField('draft', value),
     editTaskPrompt: (command: 'edit' | 'correct', value: string) => editField(command === 'edit' ? 'editDraft' : 'correctDraft', value),
-    editAttachmentBudget: (value: string) => editField('budgetDraft', value),
     addBubbleAction: (mode: BubbleAction['mode'] = 'edit-text') => {
       const id = `custom:${crypto.randomUUID()}`
-      editField('bubbleActionDrafts', [...state.bubbleActionDrafts, { id, label: '', prompt: '', mode, contextScope: 'active-document' }])
+      editField('bubbleActionDrafts', [...state.bubbleActionDrafts, { id, label: '', prompt: '', mode, contextScope: 'selection' }])
       return id
     },
-    editBubbleAction: (id: string, changes: Partial<Pick<BubbleAction, 'label' | 'prompt' | 'mode'>>) => editField('bubbleActionDrafts', state.bubbleActionDrafts.map((action) => action.id === id ? { ...action, ...changes } : action)),
+    editBubbleAction: (id: string, changes: Partial<Pick<BubbleAction, 'label' | 'prompt' | 'mode' | 'contextScope'>>) => editField('bubbleActionDrafts', state.bubbleActionDrafts.map((action) => action.id === id ? { ...action, ...changes } : action)),
     removeBubbleAction: (id: string) => editField('bubbleActionDrafts', state.bubbleActionDrafts.filter((action) => action.id !== id)),
     addSlashCommand: (mode: SlashCommand['mode'] = 'chat') => {
       const id = `custom:${crypto.randomUUID()}`
@@ -219,7 +209,7 @@ export const createPromptConfigStore = () => {
     editSlashCommand: (id: string, changes: Partial<Pick<SlashCommand, 'name' | 'prompt' | 'mode'>>) => editField('slashCommandDrafts', state.slashCommandDrafts.map((command) => command.id === id ? { ...command, ...changes } : command)),
     removeSlashCommand: (id: string) => editField('slashCommandDrafts', state.slashCommandDrafts.filter((command) => command.id !== id)),
     saveNow,
-    retry: () => { if (state.draft.trim() && state.editDraft.trim() && state.correctDraft.trim() && parseBudgetDraft(state.budgetDraft) !== null && areValidBubbleActions(state.bubbleActionDrafts) && areValidSlashCommands(state.slashCommandDrafts)) { publish({ ...state, status: 'pending' }); void saveNow() } },
+    retry: () => { if (state.draft.trim() && state.editDraft.trim() && state.correctDraft.trim() && areValidBubbleActions(state.bubbleActionDrafts) && areValidSlashCommands(state.slashCommandDrafts)) { publish({ ...state, status: 'pending' }); void saveNow() } },
   }
 }
 

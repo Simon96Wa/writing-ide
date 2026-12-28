@@ -272,7 +272,6 @@ describe('chat runtime request preparation', () => {
     const prepared = prepareAssistantRuntimeRequest({
       body: {
         settings,
-        attachmentBudget: 42,
         responseMode: 'suggestions',
         outputSchema: 'rewrite-suggestions-v1',
         ignored: 'value',
@@ -281,7 +280,6 @@ describe('chat runtime request preparation', () => {
     })
 
     expect(prepared.body.settings).toEqual(settings)
-    expect(prepared.body.attachmentBudget).toBe(42)
     expect(prepared.body.responseMode).toBe('suggestions')
     expect(prepared.body.outputSchema).toBe('rewrite-suggestions-v1')
     expect(prepared.body.messages).toHaveLength(1)

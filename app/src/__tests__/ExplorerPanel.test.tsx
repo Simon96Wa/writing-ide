@@ -387,6 +387,44 @@ describe('ExplorerPanel adapter', () => {
     expect(onPickFolder).toHaveBeenCalledTimes(2)
   })
 
+  it('dismisses Explorer messages in both empty and populated workspaces', () => {
+    const onDismissMessage = vi.fn()
+    const { props, rerender } = renderExplorer({ tree: null, message: 'Could not open the selected file.', onDismissMessage })
+
+    expect(screen.getByText('Could not open the selected file.')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss warning' }))
+    expect(screen.queryByText('Could not open the selected file.')).not.toBeInTheDocument()
+    expect(onDismissMessage).toHaveBeenCalledTimes(1)
+
+    rerender(<ExplorerPanel {...props} tree={project} message="Could not refresh the workspace tree." />)
+    expect(screen.getByText('Could not refresh the workspace tree.')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss warning' }))
+    expect(onDismissMessage).toHaveBeenCalledTimes(2)
+  })
+
+  it('disables file and directory pickers when browser file access is unsupported', () => {
+    const onPickFile = vi.fn()
+    const onPickFolder = vi.fn()
+    const tree = deriveExplorerTree(createExplorerWorkingSet({ directories: [project] }))
+    const { props, rerender } = renderExplorer({ tree: null, fileAccessSupported: false, onPickFile, onPickFolder })
+
+    for (const name of ['Open a file', 'Open a directory', 'Open file', 'Open directory']) {
+      expect(screen.getByRole('button', { name })).toBeDisabled()
+      fireEvent.click(screen.getByRole('button', { name }))
+    }
+    expect(screen.getAllByText('Opening files and directories requires a Chromium-based browser.')).toHaveLength(2)
+    fireEvent.click(screen.getAllByRole('button', { name: 'Dismiss warning' })[0])
+    expect(screen.getAllByText('Opening files and directories requires a Chromium-based browser.')).toHaveLength(1)
+    expect(onPickFile).not.toHaveBeenCalled()
+    expect(onPickFolder).not.toHaveBeenCalled()
+
+    rerender(<ExplorerPanel {...props} tree={tree} workspaceMode="sample" directoryIds={[project.id]} />)
+    for (const name of ['Open a file', 'Open a directory', 'Open file', 'Open another directory']) {
+      expect(screen.getByRole('button', { name })).toBeDisabled()
+    }
+    expect(screen.getByRole('button', { name: 'draft.md' })).toBeInTheDocument()
+  })
+
   it('renders and invokes a representative Favorite shortcut', () => {
     const favorite = project.children[0] as FileNode
     const onOpenFavorite = vi.fn()
