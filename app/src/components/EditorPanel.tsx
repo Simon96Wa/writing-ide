@@ -1459,6 +1459,7 @@ const TabEditor = ({
   const [lockedRanges, setLockedRanges] = useState<BubbleRewriteRequestStatus[]>([])
   const [requestStatusPositions, setRequestStatusPositions] = useState<Record<string, BubbleRewriteStatusPosition>>({})
   const [bubbleMenuSelection, setBubbleMenuSelection] = useState({ from: 0, to: 0 })
+  const [editInstruction, setEditInstruction] = useState<string | null>(null)
   const [chapterNavigationItems, setChapterNavigationItems] = useState<TableOfContentData>([])
   const [isChapterNavigationCollapsed, setIsChapterNavigationCollapsed] = useState(true)
   const [isChapterNavigationNarrow, setIsChapterNavigationNarrow] = useState(false)
@@ -1811,6 +1812,7 @@ const TabEditor = ({
         setBubbleMenuSelection((current) => (
           current.from === from && current.to === to ? current : { from, to }
         ))
+        setEditInstruction(null)
       }
       editor.on('selectionUpdate', handler)
       return () => {
@@ -1965,6 +1967,19 @@ const TabEditor = ({
       window.removeEventListener('resize', syncHoverPosition)
     }
   }, [suggestionCardPosition, activeSuggestion, activeSuggestionId, suggestions, tab.content])
+
+  const editButton = useRef<HTMLButtonElement>(null)
+  useLayoutEffect(() => {
+    const menu = editButton.current?.parentElement
+    if (!editor || !menu) return
+    const observer = new ResizeObserver(() => {
+      if (!editor.isDestroyed && menu.isConnected) {
+        editor.view.dispatch(editor.state.tr.setMeta('editorAiBubbleMenu', 'updatePosition'))
+      }
+    })
+    observer.observe(menu)
+    return () => observer.disconnect()
+  }, [editor, onRunAiBubbleCommand])
 
   const shouldShowAiBubbleMenu = useCallback(({ state }: { state: EditorState }) => (
     isActive
@@ -2388,7 +2403,7 @@ const TabEditor = ({
           pluginKey="editorAiBubbleMenu"
           className={`editor-ai-bubble-menu${selectionHasReservedRange ? ' is-reserved' : ''}`}
           shouldShow={shouldShowAiBubbleMenu}
-          options={{ shift: { crossAxis: true, padding: 8 } }}
+          options={{ shift: { crossAxis: true, padding: 8 }, onHide: () => setEditInstruction(null) }}
         >
           <div onMouseDown={(event) => event.preventDefault()}>
             <GeminiModelPicker
@@ -2434,8 +2449,60 @@ const TabEditor = ({
               Three of three corrections are running.
             </span>
           ) : null}
+          {onRunAiBubbleCommand ? (
+            <button
+              type="button"
+              className="editor-ai-bubble-menu-command editor-ai-bubble-menu-chat"
+              ref={editButton}
+              aria-label="Custom edit"
+              data-tooltip="Write your own edit instructions"
+              aria-expanded={editInstruction !== null}
+              disabled={!isAssistantAvailable || isAtBubbleRewriteCapacity}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => setEditInstruction(editInstruction === null ? '' : null)}
+            >
+              <svg aria-hidden="true" width="16" height="16" fill="currentColor" viewBox="0 0 16 16">
+                <path d="M15.502 1.94a.5.5 0 0 1 0 .706L14.459 3.69l-2-2L13.502.646a.5.5 0 0 1 .707 0l1.293 1.293zm-1.75 2.456-2-2L4.939 9.21a.5.5 0 0 0-.121.196l-.805 2.414a.25.25 0 0 0 .316.316l2.414-.805a.5.5 0 0 0 .196-.12l6.813-6.814z" />
+                <path fillRule="evenodd" d="M1 13.5A1.5 1.5 0 0 0 2.5 15h11a1.5 1.5 0 0 0 1.5-1.5v-6a.5.5 0 0 0-1 0v6a.5.5 0 0 1-.5.5h-11a.5.5 0 0 1-.5-.5v-11a.5.5 0 0 1 .5-.5H9a.5.5 0 0 0 0-1H2.5A1.5 1.5 0 0 0 1 2.5z" />
+              </svg>
+            </button>
+          ) : null}
           {onAddSelectionToChat ? (
             <SelectionChatButton onAddAction={onAddAction} sendSelectionsImmediately={sendSelectionsImmediately} onClick={handleAddSelectionToChat} />
+          ) : null}
+          {editInstruction !== null ? (
+            <form className="bubble-edit-instruction" onSubmit={(event) => {
+              event.preventDefault()
+              const prompt = editInstruction.trim()
+              if (!prompt) return
+              handleAiBubbleCommand({ ...AI_BUBBLE_MENU_COMMANDS[0], id: 'custom-edit', label: 'Custom edit', prompt })
+            }}>
+              <textarea
+                autoFocus
+                className="chat-textarea"
+                rows={1}
+                aria-label="Edit instructions"
+                placeholder="How should the selection change?"
+                value={editInstruction}
+                onChange={(event) => setEditInstruction(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.nativeEvent.isComposing) return
+                  if (event.key === 'Escape') {
+                    event.preventDefault()
+                    setEditInstruction(null)
+                    editor.commands.focus()
+                  } else if (event.key === 'Enter' && !event.shiftKey) {
+                    event.preventDefault()
+                    event.currentTarget.form?.requestSubmit()
+                  }
+                }}
+              />
+              <button type="submit" className="chat-send" aria-label="Send edit instructions" disabled={!editInstruction.trim() || !isAssistantAvailable || isAtBubbleRewriteCapacity}>
+                <svg aria-hidden="true" width="18" height="18" viewBox="0 0 20 20" fill="currentColor">
+                  <path d="M16.25 10 4.5 4.75 8 10l-3.5 5.25L16.25 10Z" />
+                </svg>
+              </button>
+            </form>
           ) : null}
         </BubbleMenu>
       ) : null}

@@ -897,6 +897,24 @@ describe('EditorPanel AI Bubble Menu', () => {
     expect(textbox).toHaveTextContent('Simple words.')
   })
 
+  it('uses a one-off edit instruction for the selected Markdown text', async () => {
+    const user = userEvent.setup()
+    const onRunAiBubbleCommand = vi.fn()
+    renderEditorPanel('Difficult words.', {
+      isAiFeaturesEnabled: true, isAssistantAvailable: true, onRunAiBubbleCommand,
+    })
+    selectEditorText(await screen.findByRole('textbox', { name: /editor for draft\.md/i }), 'Difficult')
+    await user.click(await screen.findByRole('button', { name: 'Custom edit' }))
+    const input = screen.getByRole('textbox', { name: 'Edit instructions' })
+    expect(input).toHaveFocus()
+    await user.type(input, 'Simplify this')
+    await user.click(screen.getByRole('button', { name: 'Send edit instructions' }))
+    expect(onRunAiBubbleCommand).toHaveBeenCalledWith(
+      expect.objectContaining({ prompt: 'Simplify this', contextScope: 'selection' }),
+      expect.objectContaining({ selectedText: 'Difficult' }), expect.any(AbortSignal),
+    )
+  })
+
   it('sends a configured Chat action with the exact Markdown selection without starting a rewrite', async () => {
     const user = userEvent.setup()
     const onSendBubbleActionToChat = vi.fn()

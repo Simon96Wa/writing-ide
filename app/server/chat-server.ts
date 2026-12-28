@@ -394,7 +394,8 @@ const parseBubbleRewriteRequest = async (request: Request): Promise<BubbleRewrit
   const contextScope = value.contextScope ?? 'selection'
   const activeDocument = value.context?.activeDocument
   if (
-    (value.command !== 'correct' && !isCustomBubbleActionId(value.command))
+    (value.command !== 'correct' && value.command !== 'custom-edit' && !isCustomBubbleActionId(value.command))
+    || (value.command === 'custom-edit' && contextScope !== 'selection')
     || typeof value.prompt !== 'string'
     || !value.prompt.trim()
     || typeof selectedText !== 'string'

@@ -3221,8 +3221,8 @@ function App({
     await promptConfigStore.hydrate()
     if (signal.aborted) return
     const activeConfig = promptConfigStore.getState().active
-    const activeAction = command.id === 'correct'
-      ? AI_BUBBLE_MENU_COMMANDS[0]
+    const activeAction = command.id === 'custom-edit' || command.id === 'correct'
+      ? command
       : activeConfig.bubbleActions.find((action) => action.id === command.id)
     if (!activeAction) return
     const contextScope = activeAction.contextScope

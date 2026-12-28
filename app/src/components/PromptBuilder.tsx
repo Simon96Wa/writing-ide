@@ -64,7 +64,9 @@ export function PromptBuilder({ newActionId }: { newActionId?: string } = {}) {
         <span className="chat-model-trigger" aria-hidden="true">
           Model <span className="chat-model-trigger-icon" />
         </span>
-        <button type="button" className="editor-ai-bubble-menu-command" aria-pressed={!action} onClick={() => setSelectedId('correct')}>Correct</button>
+        <span className="editor-ai-bubble-menu-command prompt-builder-custom-action">
+          <button type="button" aria-pressed={!action} onClick={() => setSelectedId('correct')}>Correct</button>
+        </span>
         {bubbleActionDrafts.map((item) => (
           <span key={item.id} className="editor-ai-bubble-menu-command prompt-builder-custom-action" data-new-action={item.id === newActionId || undefined}>
             <button type="button" data-tooltip={item.label.trim() || 'New action'} aria-pressed={item === action} onClick={() => setSelectedId(item.id)}>

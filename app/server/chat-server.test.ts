@@ -439,10 +439,10 @@ describe('AI SDK native chat server', () => {
     })
   })
 
-  it('accepts a configured Bubble edit command and rejects invalid command identities', async () => {
+  it.each(['custom-edit', 'custom:12345678-1234-4234-8234-123456789abc'])('accepts Bubble edit %s and rejects invalid command identities', async (command) => {
     process.env.AI_WRITING_IDE_FAKE_GEMINI = '1'
     const body = {
-      command: 'custom:12345678-1234-4234-8234-123456789abc',
+      command,
       prompt: 'Use simpler words.',
       context: { selectedText: 'Beispiel Satz.' },
     }

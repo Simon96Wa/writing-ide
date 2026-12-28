@@ -913,7 +913,7 @@
   max-width: 100%;
 }
 
-.prompt-builder-custom-action button:last-child {
+.prompt-builder-custom-action button + button {
   padding: 0 5px;
   font-size: 16px;
 }
@@ -2179,7 +2179,40 @@
   display: none !important;
 }
 
-.editor-ai-bubble-menu button {
+.bubble-edit-instruction {
+  display: flex;
+  flex: 1 0 100%;
+  contain: inline-size;
+  align-items: flex-end;
+  gap: 4px;
+  padding: 4px;
+  box-sizing: border-box;
+}
+
+.bubble-edit-instruction textarea {
+  flex: 1;
+  min-width: 0;
+  field-sizing: content;
+  min-height: 1lh;
+  max-height: 8lh;
+  box-sizing: content-box;
+  padding: 5px 10px;
+  border: 1px solid var(--panel-border);
+  border-radius: var(--radius-sm);
+  background: #fff;
+  box-shadow: 0 14px 30px rgba(15, 23, 42, 0.05);
+  overflow-wrap: anywhere;
+}
+
+.bubble-edit-instruction textarea:focus {
+  border-color: var(--accent);
+}
+
+.bubble-edit-instruction .chat-send {
+  padding: 5px;
+}
+
+.editor-ai-bubble-menu button:where(:not(.chat-send)) {
   border: 0;
   border-radius: 3px;
   background: transparent;
@@ -2191,8 +2224,8 @@
   cursor: pointer;
 }
 
-.editor-ai-bubble-menu button:hover:not(:disabled, .prompt-builder-custom-action button),
-.editor-ai-bubble-menu button:focus-visible {
+.editor-ai-bubble-menu button:hover:not(:disabled, .prompt-builder-custom-action button, .chat-send),
+.editor-ai-bubble-menu button:focus-visible:where(:not(.chat-send)) {
   background: #fff1e0;
   color: #6f3c06;
   outline: none;
