@@ -14,7 +14,7 @@ export function OfflineAppInstallBanner({
       aria-label="Offline use"
     >
       <div>
-        <strong>Work offline with Writingi</strong>
+        <strong>Work Offline with Writing IDE</strong>
         <span> Install the app to keep your writing workspace available without a connection.</span>
       </div>
       <div className="offline-app-install-banner__actions">

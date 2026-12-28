@@ -1,3 +1,4 @@
+import { BubbleActionIcon } from './BubbleActionIcon'
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import 'pdfjs-dist/web/pdf_viewer.css'
 import type { AnnotationEditorUIManager, PDFDocumentProxy } from 'pdfjs-dist'
@@ -588,6 +589,7 @@ function PdfSelectionMenu({
           onMouseDown={(event) => event.preventDefault()}
           onClick={action.onSelect}
         >
+          <BubbleActionIcon mode="send-to-chat" />
           {action.label}
         </button>
       ))}

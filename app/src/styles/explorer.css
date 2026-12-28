@@ -22,7 +22,7 @@
 /* Reduce panel-body padding for explorer tree to maximize space */
 .panel--explorer .panel-body.rct-tree-container {
   padding: 0 0 16px;
-  margin: 12px 4px 12px 0;
+  margin: 12px var(--panel-scrollbar-gap) 12px 0;
   gap: 0;
   overscroll-behavior-y: none;
 }
@@ -407,7 +407,7 @@
 
 .explorer-section--files.explorer-section--expanded .explorer-section__content {
   max-height: calc(6 * (var(--rct-item-height) + 2px));
-  margin: 0 4px 4px 0;
+  margin: 0 var(--panel-scrollbar-gap) 4px 0;
   padding-right: 8px;
   overflow-y: auto;
 }
@@ -510,6 +510,10 @@ ul[data-tree-id] {
 
 .panel--explorer .rct-tree-item-title-container {
   padding-left: calc(var(--depthOffset, 0px) - 14px);
+}
+
+.panel--explorer .explorer-section--directories .rct-tree-item-title-container {
+  padding-left: calc(var(--depthOffset, 10px) - 2px);
 }
 
 /* RCT collapse/expand chevron */

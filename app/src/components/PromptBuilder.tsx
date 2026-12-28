@@ -1,3 +1,4 @@
+import { BubbleActionIcon } from './BubbleActionIcon'
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { DEFAULT_PROMPT_CONFIG } from '../settings/prompt-config'
 import { promptConfigStore } from '../settings/prompt-config-store'
@@ -65,11 +66,15 @@ export function PromptBuilder({ newActionId }: { newActionId?: string } = {}) {
           Model <span className="chat-model-trigger-icon" />
         </span>
         <span className="editor-ai-bubble-menu-command prompt-builder-custom-action">
-          <button type="button" aria-pressed={!action} onClick={() => setSelectedId('correct')}>Correct</button>
+          <button type="button" aria-pressed={!action} onClick={() => setSelectedId('correct')}>
+          <BubbleActionIcon mode="edit-text" />
+          Correct
+        </button>
         </span>
         {bubbleActionDrafts.map((item) => (
           <span key={item.id} className="editor-ai-bubble-menu-command prompt-builder-custom-action" data-new-action={item.id === newActionId || undefined}>
             <button type="button" data-tooltip={item.label.trim() || 'New action'} aria-pressed={item === action} onClick={() => setSelectedId(item.id)}>
+              <BubbleActionIcon mode={item.mode} />
               {item.label.trim() || 'New action'}
             </button>
             <button
@@ -93,11 +98,11 @@ export function PromptBuilder({ newActionId }: { newActionId?: string } = {}) {
               <div className="prompt-builder-mode-options">
                 <label className="prompt-builder-mode-option">
                   <input type="radio" name={`action-mode-${action.id}`} value="edit-text" checked={action.mode === 'edit-text'} disabled={status === 'loading'} onChange={() => promptConfigStore.editBubbleAction(action.id, { mode: 'edit-text' })} />
-                  <span>Edit text<small>Markdown only</small></span>
+                  <span><BubbleActionIcon mode="edit-text" />Edit text<small>Markdown only</small></span>
                 </label>
                 <label className="prompt-builder-mode-option">
                   <input type="radio" name={`action-mode-${action.id}`} value="send-to-chat" checked={action.mode === 'send-to-chat'} disabled={status === 'loading'} onChange={() => promptConfigStore.editBubbleAction(action.id, { mode: 'send-to-chat' })} />
-                  <span>Send to chat<small>Markdown and PDFs</small></span>
+                  <span><BubbleActionIcon mode="send-to-chat" />Send to chat<small>Markdown and PDFs</small></span>
                 </label>
               </div>
             </fieldset>

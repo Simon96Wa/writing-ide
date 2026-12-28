@@ -1,3 +1,4 @@
+import { BubbleActionIcon } from './BubbleActionIcon'
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FocusEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import { Extension, type EditorEvents, type JSONContent } from '@tiptap/core'
 import { EditorContent, useEditor, useEditorState, type Editor } from '@tiptap/react'
@@ -2428,6 +2429,7 @@ const TabEditor = ({
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => handleAiBubbleCommand(command)}
             >
+              <BubbleActionIcon mode="edit-text" />
               {command.label}
             </button>
           )) : null}
@@ -2441,6 +2443,7 @@ const TabEditor = ({
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => handleSendBubbleActionToChat(action.id)}
             >
+              <BubbleActionIcon mode="send-to-chat" />
               {action.label}
             </button>
           )) : null}
@@ -2911,8 +2914,10 @@ export function EditorPanel({
       setRightTabIds(restored?.rightTabIds.map((id) => restoredDocumentIds?.[id] ?? id) ?? (hasChat ? [chatTab.id] : []))
       setLeftActiveTabId(restored?.leftActiveTabId ? restoredDocumentIds?.[restored.leftActiveTabId] ?? restored.leftActiveTabId : activeTabId)
       setRightActiveTabId(restored?.rightActiveTabId ? restoredDocumentIds?.[restored.rightActiveTabId] ?? restored.rightActiveTabId : null)
-      setSplitWidth(restored?.leftWidth ?? 50)
-      setSavedSplitWidth(restored?.leftWidth ?? 50)
+      const width = restored?.leftWidth ?? 50
+      splitGroupRef.current?.setLayout({ 'editor-left': width, 'editor-right': 100 - width })
+      setSplitWidth(width)
+      setSavedSplitWidth(width)
       return
     }
     if (!persistSplitLayout || isInitialWorkspaceRestorePending) return
@@ -3272,7 +3277,7 @@ export function EditorPanel({
                 {tab === chatTab
                   ? chatView
                   : tab.kind === 'prompt-builder'
-                  ? <div className={`editor-tab-content ${isVisible ? 'is-active' : ''}`} hidden={!isVisible}><PromptBuilder newActionId={newActionId} /></div>
+                  ? <div className={`editor-tab-content editor-tab-content--prompt-builder ${isVisible ? 'is-active' : ''}`} hidden={!isVisible}><PromptBuilder newActionId={newActionId} /></div>
                   : tab.kind === 'pdf'
                   ? <PdfViewerTab
                       tab={tab}
