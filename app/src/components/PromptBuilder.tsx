@@ -1,10 +1,24 @@
-import { useEffect, useState, useSyncExternalStore } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { DEFAULT_PROMPT_CONFIG } from '../settings/prompt-config'
 import { promptConfigStore } from '../settings/prompt-config-store'
 
-export function PromptBuilder() {
+export function PromptBuilder({ newActionId }: { newActionId?: string } = {}) {
   const { draft, correctDraft, bubbleActionDrafts, status, exchangeMessage } = useSyncExternalStore(promptConfigStore.subscribe, promptConfigStore.getState)
   const [systemOpen, setSystemOpen] = useState(false)
-  const [selectedId, setSelectedId] = useState('correct')
+  const [selectedId, setSelectedId] = useState(newActionId ?? 'correct')
+  const statusHeader = useRef<HTMLElement>(null)
+  const bubbleHeading = useRef<HTMLHeadingElement>(null)
+  const nameInput = useRef<HTMLInputElement>(null)
+  useLayoutEffect(() => {
+    if (newActionId) setSelectedId(newActionId)
+  }, [newActionId])
+  useLayoutEffect(() => {
+    if (newActionId && selectedId === newActionId && bubbleHeading.current && statusHeader.current) {
+      nameInput.current?.focus({ preventScroll: true })
+      bubbleHeading.current.style.scrollMarginTop = `${statusHeader.current.offsetHeight + 16}px`
+      bubbleHeading.current.scrollIntoView?.({ block: 'start' })
+    }
+  }, [newActionId, selectedId])
   const action = bubbleActionDrafts.find((action) => action.id === selectedId)
 
   const duplicateName = action && (action.label.trim().toLocaleLowerCase() === 'correct'
@@ -14,7 +28,7 @@ export function PromptBuilder() {
 
   return (
     <div className="prompt-builder" aria-label="Prompt Builder page">
-      <header className="prompt-builder-status">
+      <header ref={statusHeader} className="prompt-builder-status">
         <h1>
           <svg aria-hidden="true" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
             <path d="M4 3h12l4 4v14H4z" />
@@ -42,17 +56,18 @@ export function PromptBuilder() {
           <p>Replace the shipped text with your own instructions.</p>
           <label htmlFor="chat-system-prompt">Chat system prompt</label>
           <textarea id="chat-system-prompt" className="prompt-builder-system-prompt" value={draft} disabled={status === 'loading'} onChange={(event) => promptConfigStore.edit(event.target.value)} rows={18} aria-invalid={status === 'invalid' && !draft.trim()} />
+          <button type="button" className="action-button action-button--text prompt-builder-delete" data-tooltip="Restore the default Chat system prompt." disabled={status === 'loading' || draft === DEFAULT_PROMPT_CONFIG.chatSystemPrompt} onClick={() => promptConfigStore.edit(DEFAULT_PROMPT_CONFIG.chatSystemPrompt)}>Reset system prompt</button>
         </div> : null}
       </div>
-      <h2>Bubble Menu</h2>
+      <h2 ref={bubbleHeading}>Bubble Menu</h2>
       <div className="editor-ai-bubble-menu prompt-builder-actions" role="group" aria-label="Bubble Menu actions">
         <span className="chat-model-trigger" aria-hidden="true">
           Model <span className="chat-model-trigger-icon" />
         </span>
         <button type="button" className="editor-ai-bubble-menu-command" aria-pressed={!action} onClick={() => setSelectedId('correct')}>Correct</button>
         {bubbleActionDrafts.map((item) => (
-          <span key={item.id} className="editor-ai-bubble-menu-command prompt-builder-custom-action">
-            <button type="button" aria-pressed={item === action} onClick={() => setSelectedId(item.id)}>
+          <span key={item.id} className="editor-ai-bubble-menu-command prompt-builder-custom-action" data-new-action={item.id === newActionId || undefined}>
+            <button type="button" data-tooltip={item.label.trim() || 'New action'} aria-pressed={item === action} onClick={() => setSelectedId(item.id)}>
               {item.label.trim() || 'New action'}
             </button>
             <button
@@ -86,6 +101,7 @@ export function PromptBuilder() {
             </fieldset>
             <label htmlFor={`action-name-${action.id}`}>Action name</label>
             <input
+              ref={nameInput}
               id={`action-name-${action.id}`}
               className="settings-input"
               type="text"

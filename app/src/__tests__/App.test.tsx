@@ -385,6 +385,8 @@ describe('App composition seam', () => {
     expect(await screen.findByRole('heading', { name: 'Prompt Builder' })).toBeVisible()
     await user.click(screen.getByRole('button', { name: /^Chat system prompt/ }))
     expect(screen.getByRole('textbox', { name: 'Chat system prompt' })).toHaveValue('A saved custom prompt')
+    await user.click(screen.getByRole('button', { name: 'Reset system prompt' }))
+    await waitFor(() => expect(promptConfigStore.getState().active.chatSystemPrompt).toBe(DEFAULT_PROMPT_CONFIG.chatSystemPrompt))
     await user.click(screen.getByRole('button', { name: /^Correct/ }))
     expect(screen.getByRole('textbox', { name: 'Correct task prompt' })).toHaveValue('Fix spelling only.')
   }, 10_000)

@@ -3451,6 +3451,7 @@ function App({
                   tabSaveStates={tabSaveStates}
                   onSaveAndCloseTabs={() => void getDocumentDepartureController().save()}
                   onSelectTab={handleSelectTab}
+                  onOpenPromptBuilder={handleOpenPromptBuilder}
                   onLockTab={handleLockTab}
                   onContentChange={handleTabContentChange}
                   onPdfMutation={handlePdfMutation}

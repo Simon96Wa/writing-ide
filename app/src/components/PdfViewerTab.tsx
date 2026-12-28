@@ -13,6 +13,7 @@ import { FloatingPopover } from './FloatingPopover'
 import { EditorNotice } from './EditorNotice'
 import type { FloatingPopoverRect } from './floatingPopoverPosition'
 import type { AssistantModelOption } from '../assistant/model-catalog'
+import { SelectionChatButton } from './SelectionChatButton'
 import { GeminiModelPicker } from './GeminiModelPicker'
 
 type PdfViewerTabProps = {
@@ -39,6 +40,7 @@ type PdfViewerTabProps = {
   missingApiKeyMessage?: string | null
   onSelectModel?: (modelId: string) => void
   onOpenSettings?: () => void
+  onAddAction?: () => void
   onAddSelectionToChat?: (selection: PdfSelectionChatSource) => void
   chatBubbleActions?: readonly BubbleAction[]
   onSendBubbleActionToChat?: (actionId: string, selection: PdfSelectionChatSource) => void
@@ -545,6 +547,7 @@ function PdfChapterNavigation({ items, activeItemId, isCollapsed, isNarrow, onNa
 }
 
 function PdfSelectionMenu({
+  children,
   anchorRect,
   actions,
   isAssistantAvailable,
@@ -555,6 +558,7 @@ function PdfSelectionMenu({
   onOpenSettings,
 }: {
   anchorRect: FloatingPopoverRect
+  children: ReactNode
   actions: readonly PdfSelectionMenuAction[]
   isAssistantAvailable: boolean
   modelOptions: readonly AssistantModelOption[]
@@ -580,12 +584,14 @@ function PdfSelectionMenu({
           key={action.id}
           type="button"
           className="editor-ai-bubble-menu-command"
+          data-tooltip={action.label}
           onMouseDown={(event) => event.preventDefault()}
           onClick={action.onSelect}
         >
           {action.label}
         </button>
       ))}
+      {children}
     </FloatingPopover>
   )
 }
@@ -617,6 +623,7 @@ export function PdfViewerTab({
   missingApiKeyMessage,
   onSelectModel = () => undefined,
   onOpenSettings,
+  onAddAction,
   onAddSelectionToChat,
   chatBubbleActions = [],
   onSendBubbleActionToChat,
@@ -1905,21 +1912,8 @@ export function PdfViewerTab({
 
   const canAnnotate = !isReadOnly && readerPermissions?.canAnnotate === true
   const canSave = !isReadOnly && readerPermissions?.canSave === true
-  const pdfSelectionActions: PdfSelectionMenuAction[] = pdfSelection ? [
-    ...(onAddSelectionToChat ? [{
-        id: 'add-to-chat',
-        label: sendSelectionsImmediately ? 'Send to chat' : 'Add to chat',
-        onSelect: () => {
-          onAddSelectionToChat({
-            documentId: tab.id,
-            documentName: tab.name,
-            text: pdfSelection.text,
-            passages: pdfSelection.passages,
-          })
-          dismissPdfSelectionMenu()
-        },
-      }] : []),
-    ...(onSendBubbleActionToChat ? chatBubbleActions.map((action) => ({
+  const pdfSelectionActions: PdfSelectionMenuAction[] = pdfSelection && onSendBubbleActionToChat
+    ? chatBubbleActions.map((action) => ({
       id: action.id,
       label: action.label,
       onSelect: () => {
@@ -1930,8 +1924,8 @@ export function PdfViewerTab({
         })
         dismissPdfSelectionMenu()
       },
-    })) : []),
-  ] : []
+    }))
+    : []
 
   return <div ref={surfaceRef} className={`pdf-viewer-surface${isActive ? ' is-active' : ' is-hidden'}`} aria-hidden={!isActive}>
     <div className="pdf-viewer-toolbar" role="toolbar" aria-label="PDF reader controls">
@@ -2082,8 +2076,23 @@ export function PdfViewerTab({
     </div>
     {notices}
     {citationSearchNotice ? <EditorNotice key={citationSearchNotice} message={citationSearchNotice} onDismiss={() => setCitationSearchNotice(null)} /> : null}
-    {pdfSelection?.anchorRect && pdfSelectionActions.length ? (
-      <PdfSelectionMenu anchorRect={pdfSelection.anchorRect} actions={pdfSelectionActions} isAssistantAvailable={isAssistantAvailable} modelOptions={modelOptions} selectedModelId={selectedModelId} missingApiKeyMessage={missingApiKeyMessage} onSelectModel={onSelectModel} onOpenSettings={onOpenSettings} />
+    {pdfSelection?.anchorRect && (onAddSelectionToChat || pdfSelectionActions.length) ? (
+      <PdfSelectionMenu anchorRect={pdfSelection.anchorRect} actions={pdfSelectionActions} isAssistantAvailable={isAssistantAvailable} modelOptions={modelOptions} selectedModelId={selectedModelId} missingApiKeyMessage={missingApiKeyMessage} onSelectModel={onSelectModel} onOpenSettings={onOpenSettings}>
+        {onAddSelectionToChat ? (
+          <SelectionChatButton onAddAction={onAddAction ? () => {
+            dismissPdfSelectionMenu()
+            onAddAction()
+          } : undefined} sendSelectionsImmediately={sendSelectionsImmediately} onClick={() => {
+            onAddSelectionToChat({
+              documentId: tab.id,
+              documentName: tab.name,
+              text: pdfSelection.text,
+              passages: pdfSelection.passages,
+            })
+            dismissPdfSelectionMenu()
+          }} />
+        ) : null}
+      </PdfSelectionMenu>
     ) : null}
     {/* Legacy find bar retained here temporarily for reference.
       <input ref={findInputRef} type="search" aria-label="Find in PDF" value={findQuery} onChange={(event) => {

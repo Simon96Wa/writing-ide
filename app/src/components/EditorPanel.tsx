@@ -17,12 +17,14 @@ import { chatTab, promptBuilderTab, type OpenTab } from '../types/editor'
 import { loadEditorSplit, saveEditorSplit } from '../types/layout'
 import type { FileNode } from '../types/file-system'
 import { isExplorerFavoriteEligible } from '../utils/explorer-semantic-model'
+import { promptConfigStore } from '../settings/prompt-config-store'
 import { PromptBuilder } from './PromptBuilder'
 import type { PrioritizedPdfHighlight } from '../types/chat'
 import { PdfViewerTab } from './PdfViewerTab'
 import { EditorNotice } from './EditorNotice'
 import { FloatingPopover } from './FloatingPopover'
 import type { AssistantModelOption } from '../assistant/model-catalog'
+import { SelectionChatButton } from './SelectionChatButton'
 import { GeminiModelPicker } from './GeminiModelPicker'
 import { getAppDeeplinkHash } from '../deeplinks'
 import { getSuggestionCardPlacement, type SuggestionCardPlacement } from './suggestionCardPlacement'
@@ -74,6 +76,7 @@ type TabEditorProps = {
   chatBubbleActions?: readonly BubbleAction[]
   onSendBubbleActionToChat?: (actionId: string, selection: EditorSelectionChatSource) => void
   selectionNavigation?: { requestId: string, passage: NonNullable<EditorSelectionChatSource['passage']> }
+  onAddAction?: () => void
   onAddSelectionToChat?: (selection: EditorSelectionChatSource) => void
   sendSelectionsImmediately?: boolean
   onSelectModel: (modelId: string) => void
@@ -1425,6 +1428,7 @@ const TabEditor = ({
   chatBubbleActions = [],
   onSendBubbleActionToChat,
   selectionNavigation,
+  onAddAction,
   onAddSelectionToChat,
   sendSelectionsImmediately = false,
   onSelectModel,
@@ -2280,7 +2284,6 @@ const TabEditor = ({
     setLockedRanges((current) => current.filter((range) => range.id !== id))
   }
 
-  const selectionChatLabel = sendSelectionsImmediately ? 'Send to chat' : 'Add to chat'
   const selectionHasReservedRange = bubbleMenuSelection.from !== bubbleMenuSelection.to
     && [...runningLockedRanges, ...Object.values(getSuggestionRanges(editor.state))]
       .some((range) => bubbleMenuSelection.from < range.to && bubbleMenuSelection.to > range.from)
@@ -2402,6 +2405,7 @@ const TabEditor = ({
               key={command.id}
               type="button"
               className="editor-ai-bubble-menu-command"
+              data-tooltip={command.label}
               disabled={!isAssistantAvailable || isAtBubbleRewriteCapacity}
               aria-describedby={
                 isAtBubbleRewriteCapacity ? 'bubble-rewrite-capacity-message' : undefined
@@ -2417,6 +2421,7 @@ const TabEditor = ({
               key={action.id}
               type="button"
               className="editor-ai-bubble-menu-command"
+              data-tooltip={action.label}
               disabled={!isAssistantAvailable}
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => handleSendBubbleActionToChat(action.id)}
@@ -2424,24 +2429,13 @@ const TabEditor = ({
               {action.label}
             </button>
           )) : null}
-          {onAddSelectionToChat ? (
-            <button
-              type="button"
-              className="editor-ai-bubble-menu-command"
-              aria-label={selectionChatLabel}
-              data-tooltip={selectionChatLabel}
-              onMouseDown={toolbarButtonMouseDown}
-              onClick={handleAddSelectionToChat}
-            >
-              <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-              </svg>
-            </button>
-          ) : null}
           {isAtBubbleRewriteCapacity ? (
             <span id="bubble-rewrite-capacity-message" className="editor-ai-bubble-menu-capacity" role="status">
               Three of three corrections are running.
             </span>
+          ) : null}
+          {onAddSelectionToChat ? (
+            <SelectionChatButton onAddAction={onAddAction} sendSelectionsImmediately={sendSelectionsImmediately} onClick={handleAddSelectionToChat} />
           ) : null}
         </BubbleMenu>
       ) : null}
@@ -2577,6 +2571,7 @@ type EditorPanelProps = {
   tabSaveStates?: Record<string, 'saving' | 'saved' | 'error' | 'paused'>
   onSaveAndCloseTabs?: () => void | Promise<unknown>
   onSaveAndCloseTab?: (tabId: string) => void | Promise<unknown>
+  onOpenPromptBuilder?: () => void
   onSelectTab: (tabId: string) => void
   onLockTab?: (tabId: string) => void
   onContentChange: (tabId: string, content: string) => void
@@ -2693,6 +2688,7 @@ export function EditorPanel({
   tabSaveStates = {},
   onSaveAndCloseTabs,
   onSaveAndCloseTab,
+  onOpenPromptBuilder,
   onSelectTab,
   onLockTab,
   onContentChange,
@@ -2750,6 +2746,7 @@ export function EditorPanel({
   const previousPersistenceScope = useRef(persistSplitLayout)
   const hasChat = Boolean(chatView)
   const [hadChat, setHadChat] = useState(initialSplit?.chatOpen ?? false)
+  const [newActionId, setNewActionId] = useState<string>()
   const hasPromptBuilder = documents.some((tab) => tab.kind === 'prompt-builder')
   const [hadPromptBuilder, setHadPromptBuilder] = useState(initialSplit?.tabOrder?.includes(promptBuilderTab.id) ?? false)
   // Assign the new Chat before remembering the active tab of either group.
@@ -2759,9 +2756,16 @@ export function EditorPanel({
   }
   if (hasPromptBuilder !== hadPromptBuilder && !isInitialWorkspaceRestorePending) {
     setHadPromptBuilder(hasPromptBuilder)
+    if (!hasPromptBuilder) setNewActionId(undefined)
     const builder = documents.find((tab) => tab.kind === 'prompt-builder')
     if (builder && !rightTabIds.includes(builder.id)) setRightTabIds((ids) => [...ids, builder.id])
   }
+  const handleAddAction = () => {
+    if (hasPromptBuilder) onSelectTab(promptBuilderTab.id)
+    else onOpenPromptBuilder?.()
+    setNewActionId(promptConfigStore.addBubbleAction())
+  }
+
   // Keep mounted views in document order when the tab strip is rearranged.
   const views = useMemo(() => hasChat ? [...documents, chatTab] : documents, [documents, hasChat])
   const openTabs = useMemo(() => {
@@ -3201,7 +3205,7 @@ export function EditorPanel({
                 {tab === chatTab
                   ? chatView
                   : tab.kind === 'prompt-builder'
-                  ? <div className={`editor-tab-content ${isVisible ? 'is-active' : ''}`} hidden={!isVisible}><PromptBuilder /></div>
+                  ? <div className={`editor-tab-content ${isVisible ? 'is-active' : ''}`} hidden={!isVisible}><PromptBuilder newActionId={newActionId} /></div>
                   : tab.kind === 'pdf'
                   ? <PdfViewerTab
                       tab={tab}
@@ -3226,6 +3230,7 @@ export function EditorPanel({
                       missingApiKeyMessage={missingApiKeyMessage}
                       onSelectModel={onSelectModel}
                       onOpenSettings={onOpenSettings}
+                      onAddAction={onOpenPromptBuilder ? handleAddAction : undefined}
                       onAddSelectionToChat={onAddPdfSelectionToChat}
                       chatBubbleActions={chatBubbleActions}
                       onSendBubbleActionToChat={onSendPdfBubbleActionToChat}
@@ -3248,6 +3253,7 @@ export function EditorPanel({
                         chatBubbleActions={chatBubbleActions}
                         onSendBubbleActionToChat={onSendBubbleActionToChat}
                         selectionNavigation={sourceNavigation?.documentId === tab.id ? sourceTarget?.editorSelection : undefined}
+                        onAddAction={onOpenPromptBuilder ? handleAddAction : undefined}
                         onAddSelectionToChat={onAddSelectionToChat}
                         sendSelectionsImmediately={sendSelectionsImmediately}
                         onSelectModel={onSelectModel}
