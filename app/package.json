@@ -7,6 +7,7 @@
     "chat:server": "node --experimental-strip-types server/chat-server.ts",
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "build:release": "node scripts/build-release.mjs",
     "lint": "eslint . --max-warnings 75",
     "postinstall": "npm run patch:pdf-worker && npm run patch:pdf-viewers",
     "patch:pdf-worker": "git -C .. apply --quiet --reverse --check --directory=app app/patches/pdfjs-dist+6.3.289.patch || git -C .. apply --directory=app app/patches/pdfjs-dist+6.3.289.patch",

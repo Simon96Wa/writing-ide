@@ -461,5 +461,10 @@
   display: flex;
   align-items: center;
   justify-content: flex-end;
+  flex-wrap: wrap;
   gap: 10px;
+}
+
+.settings-dialog-version {
+  margin-right: auto;
 }

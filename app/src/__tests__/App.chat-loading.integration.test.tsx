@@ -200,6 +200,7 @@ describe('App chat loading with the real assistant-ui provider', () => {
     await waitFor(() => expect(assistantSettingsStore.getState().status).toBe('locked'))
     expect(fetchMock).not.toHaveBeenCalled()
     await user.click(screen.getByRole('button', { name: 'Settings' }))
+    expect(within(screen.getByRole('dialog')).getByText('Version: Development')).toBeInTheDocument()
     const password = screen.getByLabelText('Unlock password')
     await user.type(password, 'incorrect password')
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Unlock' }))
