@@ -30,8 +30,6 @@ With AI on, select a passage in an editable Markdown file or a PDF. A small menu
 
 Writing IDE stores your settings, custom prompts, and chat history in this browser. When you use AI, the chat server and model provider process your request. It can include the full active document, even if you selected only a few sentences. Check what's open and which sources you've selected before sending sensitive information.
 
-When you're online, your browser also contacts Google Fonts to load fonts.
-
 ## Need help?
 
 Select the question mark (**Onboarding & Help**) in the left menu to return to this example project. You can also [read the documentation on GitHub](https://github.com/Simon96Wa/writing-ide).

@@ -22,7 +22,7 @@ The chat server is designed for local development and has not been approved for 
 
 ## Data and privacy
 
-File access, settings and chat history use browser storage. Content selected for an AI request passes through the chat server to the configured model provider. The interface requests fonts from Google Fonts when online, which exposes the request to that service. Review the provider and server operator policies before sending sensitive content. See [Getting started](GETTING_STARTED.md) for details.
+File access, settings and chat history use browser storage. Content selected for an AI request passes through the chat server to the configured model provider. Review the provider and server operator policies before sending sensitive content. See [Getting started](GETTING_STARTED.md) for details.
 
 ## Checks and troubleshooting
 

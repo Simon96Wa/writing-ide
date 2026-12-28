@@ -11,6 +11,8 @@ This project uses the following open-source software and services. The direct de
 | [@assistant-ui/ai-sdk](https://www.assistant-ui.com/) | 0.0.4 | MIT |
 | [@assistant-ui/react](https://www.assistant-ui.com/) | 0.15.17 | MIT |
 | [@assistant-ui/react-markdown](https://www.assistant-ui.com/) | 0.14.14 | MIT |
+| [@fontsource/ibm-plex-sans](https://fontsource.org/fonts/ibm-plex-sans) | 6.0.1 | OFL-1.1 |
+| [@fontsource/jetbrains-mono](https://fontsource.org/fonts/jetbrains-mono) | 6.0.1 | OFL-1.1 |
 | [@tiptap/core](https://tiptap.dev) | 3.31.3 | MIT |
 | [@tiptap/extension-list](https://tiptap.dev) | 3.31.3 | MIT |
 | [@tiptap/extension-table](https://tiptap.dev) | 3.31.3 | MIT |
