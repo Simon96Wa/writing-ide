@@ -3282,11 +3282,7 @@ function App({
       onStateChange={handleAssistantRuntimeStateChange}
     >
       <div className="app">
-        <div
-          className="app-shell"
-          aria-hidden={appSupportState.isSupported ? undefined : true}
-          inert={appSupportState.isSupported ? undefined : true}
-        >
+        <div className="app-shell">
           <MenuBar
             collapsed={{ ...panelState.collapsed, chat: !chatOpen }}
             toggleDisabled={{ ...panelState.toggleDisabled, chat: false, editor: panelState.visibility.editor && !panelState.visibility.explorer }}
@@ -3363,9 +3359,11 @@ function App({
                   workspaceCapabilities={workspaceCapabilities}
                   status={status}
                   message={message}
+                  onDismissMessage={() => setMessage(null)}
                   checkedFiles={checkedFiles}
                   activeFileId={activeTab?.kind === 'prompt-builder' ? null : activeTab?.id ?? null}
                   panelSize={panelState.layout.explorer}
+                  fileAccessSupported={appSupportState.isSupported}
                   onPickFolder={handleRequestAddDirectory}
                   onPickFile={handleRequestPickFile}
                   onOpenExampleProject={handleOpenSampleWorkspace}
@@ -3557,23 +3555,6 @@ function App({
             ) : null}
           </main>
         </div>
-        {!appSupportState.isSupported ? (
-          <div className="app-support-overlay" role="presentation" data-testid="app-support-overlay">
-            <section
-              className="app-support-dialog"
-              role="dialog"
-              aria-modal="true"
-              aria-labelledby="app-support-title"
-              aria-describedby="app-support-description"
-            >
-              <p className="app-support-eyebrow">Unsupported browser</p>
-              <h1 id="app-support-title">This app is currently available only in Chrome and Edge.</h1>
-              <p id="app-support-description">
-                Switch to Chrome or Edge to continue.
-              </p>
-            </section>
-          </div>
-        ) : null}
         {pendingDocumentDeparture?.context.kind === 'workspace-switch' ? (
           <div className="editor-confirm-overlay app-unsaved-workspace-overlay" role="presentation">
             <div

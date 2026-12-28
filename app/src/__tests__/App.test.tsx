@@ -1855,6 +1855,23 @@ describe('App composition seam', () => {
     }))
   })
 
+  it('shows the sample workspace in Firefox while disabling file access', async () => {
+    const userAgent = vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 Firefox/138.0')
+    try {
+      const { workspaceFileAccess } = createWorkspaceAccess({
+        restoreWorkspaces: async () => ({ workspaces: [] }),
+      })
+      render(<App workspaceFileAccess={workspaceFileAccess} sampleWorkspaceEnabled />)
+
+      await waitFor(() => expect(screen.getByLabelText('Explorer restoration state')).toHaveTextContent('ready'))
+      expect(screen.getByLabelText('Explorer root')).toHaveTextContent('sample://workspace/GettingStarted.md')
+      expect(explorerPanelMock.mock.lastCall?.[0].fileAccessSupported).toBe(false)
+      expect(document.querySelector('.app-shell')).not.toHaveAttribute('inert')
+    } finally {
+      userAgent.mockRestore()
+    }
+  })
+
   it('reveals the edited document after Help without rescanning or reading it again', async () => {
     const restoreWorkspaces = vi.fn(async () => ({ workspaces: [createSnapshot()] }))
     const { workspaceFileAccess, readFile } = createWorkspaceAccess({ restoreWorkspaces })
