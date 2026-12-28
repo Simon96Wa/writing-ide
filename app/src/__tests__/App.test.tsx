@@ -3,7 +3,7 @@ import { webcrypto } from 'node:crypto'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from '../App'
-import { ACTIVE_TAB_KEY, EDITOR_SPLIT_KEY, LAYOUT_STORAGE_KEY, OPEN_TABS_KEY } from '../types/layout'
+import { ACTIVE_TAB_KEY, EDITOR_SPLIT_KEY, OPEN_TABS_KEY } from '../types/layout'
 import type { FileNode, TreeNode } from '../types/file-system'
 import type { WorkspaceFileAccess, WorkspaceSnapshot } from '../utils/file-access'
 import type { OfflineAppOrchestrator, OfflineAppState } from '../pwa/offline-app'
@@ -228,6 +228,7 @@ const setViewportWidth = (width: number) => {
 describe('App composition seam', () => {
   beforeEach(async () => {
     localStorage.clear()
+    localStorage.setItem(EDITOR_SPLIT_KEY, JSON.stringify({ chatOpen: true }))
     assistantSettingsStore.reset()
     vi.stubGlobal('crypto', webcrypto)
     await assistantSettingsStore.saveApiKey('test-key', 'test unlock password', true)
@@ -254,7 +255,10 @@ describe('App composition seam', () => {
     const { workspaceFileAccess } = createWorkspaceAccess()
     localStorage.setItem(OPEN_TABS_KEY, JSON.stringify([{ id: 'project/draft.md', name: 'draft.md', isPinned: true }]))
     const user = userEvent.setup()
+    localStorage.removeItem(EDITOR_SPLIT_KEY)
     const view = render(<App workspaceFileAccess={workspaceFileAccess} />)
+    await screen.findByRole('tab', { name: 'draft.md' })
+    await user.click(screen.getByRole('button', { name: 'Chat' }))
     const chat = await screen.findByRole('tab', { name: 'Chat' })
     await waitFor(() => expect(chat.closest('[role="tablist"]')).toHaveAccessibleName('Right group tabs'))
     fireEvent.contextMenu(chat)
@@ -311,6 +315,7 @@ describe('App composition seam', () => {
     ]))
     localStorage.setItem(ACTIVE_TAB_KEY, 'project/draft.md')
     localStorage.setItem(EDITOR_SPLIT_KEY, JSON.stringify({
+      chatOpen: true,
       rightTabIds: ['project/notes.md', 'project/missing.md'],
       leftActiveTabId: 'project/draft.md', rightActiveTabId: 'project/notes.md', leftWidth: 50,
     }))
@@ -922,7 +927,7 @@ describe('App composition seam', () => {
       { id: 'project/draft.md', name: 'draft.md', isPinned: true },
     ]))
     localStorage.setItem(ACTIVE_TAB_KEY, 'project/draft.md')
-    localStorage.setItem(LAYOUT_STORAGE_KEY, JSON.stringify({ explorer: 22, editor: 78, chat: 0 }))
+    localStorage.removeItem(EDITOR_SPLIT_KEY)
     const user = userEvent.setup()
 
     render(<App workspaceFileAccess={workspaceFileAccess} />)
@@ -1251,7 +1256,7 @@ describe('App composition seam', () => {
       unavailableMessage: 'You are offline. Local work remains available; AI features require a connection.',
       showReconnectedNotice: false,
     })
-    localStorage.setItem(LAYOUT_STORAGE_KEY, JSON.stringify({ explorer: 22, editor: 78, chat: 0 }))
+    localStorage.removeItem(EDITOR_SPLIT_KEY)
     const user = userEvent.setup()
 
     render(<App workspaceFileAccess={workspaceFileAccess} connectivityCapabilities={connectivityCapabilities} />)

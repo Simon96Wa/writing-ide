@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { UIMessage } from 'ai'
 import App from '../App'
+import { EDITOR_SPLIT_KEY } from '../types/layout'
 import { suggestionStore } from '../suggestions/store'
 import { assistantSettingsStore } from '../settings/store'
 import type { WorkspaceFileAccess } from '../utils/file-access'
@@ -155,6 +156,7 @@ const workspaceFileAccess: WorkspaceFileAccess = {
 describe('App chat persistence seam', () => {
   beforeEach(() => {
     localStorage.clear()
+    localStorage.setItem(EDITOR_SPLIT_KEY, JSON.stringify({ chatOpen: true }))
     suggestionStore.reset()
     assistantSettingsStore.reset()
     useIdeChatRuntimeMock.mockReset()

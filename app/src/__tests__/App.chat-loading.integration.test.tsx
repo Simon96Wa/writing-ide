@@ -80,7 +80,7 @@ describe('App chat loading with the real assistant-ui provider', () => {
     }
 
     localStorage.setItem(EDITOR_SPLIT_KEY, JSON.stringify({ chatOpen: true }))
-    render(<StrictMode><App /></StrictMode>)
+    render(<StrictMode><App sampleWorkspaceEnabled={false} /></StrictMode>)
 
     await waitFor(() => {
       expect(screen.queryByText('Loading chat sessions...')).not.toBeInTheDocument()
@@ -92,7 +92,7 @@ describe('App chat loading with the real assistant-ui provider', () => {
 
   it('starts with Chat closed and shows setup only until an API key is added', async () => {
     const user = userEvent.setup()
-    render(<App />)
+    render(<App sampleWorkspaceEnabled={false} />)
 
     expect(screen.queryByTestId('chat-thread-overview')).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Chat', hidden: true }))
@@ -246,7 +246,8 @@ describe('App chat loading with the real assistant-ui provider', () => {
     })
     const user = userEvent.setup()
 
-    render(<App />)
+    localStorage.setItem(EDITOR_SPLIT_KEY, JSON.stringify({ chatOpen: true }))
+    render(<App sampleWorkspaceEnabled={false} />)
 
     const first = (await screen.findByText('First local session')).closest('button')
     const second = screen.getByText('Second local session').closest('button')
