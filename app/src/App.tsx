@@ -2968,8 +2968,11 @@ function App({
 
   const handleOpenPromptBuilder = useCallback(() => {
     setIsAssistantSettingsOpen(false)
-    if (!openTabsRef.current.some((tab) => tab.id === PROMPT_BUILDER_TAB_ID)) {
-      updateOpenTabs((tabs) => [...tabs, {
+    if (openTabsRef.current.some((tab) => tab.id === PROMPT_BUILDER_TAB_ID)) {
+      handleRequestCloseTab(PROMPT_BUILDER_TAB_ID)
+      return
+    }
+    updateOpenTabs((tabs) => [...tabs, {
         id: PROMPT_BUILDER_TAB_ID,
         name: 'Prompt Builder',
         content: '',
@@ -2977,10 +2980,9 @@ function App({
         isDirty: false,
         isPinned: true,
       }])
-    }
     setActiveTabId(PROMPT_BUILDER_TAB_ID)
     if (!panelState.visibility.editor) handleTogglePanel('editor')
-  }, [handleTogglePanel, panelState.visibility.editor, updateOpenTabs])
+  }, [handleRequestCloseTab, handleTogglePanel, panelState.visibility.editor, updateOpenTabs])
 
   const handleOpenAssistantSettings = useCallback(() => {
     setIsAssistantSettingsOpen(true)
@@ -3273,7 +3275,7 @@ function App({
             onOpenSettings={handleToggleAssistantSettings}
             isSettingsOpen={isAssistantSettingsOpen}
             onOpenPromptBuilder={handleOpenPromptBuilder}
-            isPromptBuilderActive={activeTabId === PROMPT_BUILDER_TAB_ID}
+            isPromptBuilderActive={openTabs.some((tab) => tab.id === PROMPT_BUILDER_TAB_ID)}
             isAiFeaturesEnabled={isAiFeaturesEnabled}
             onToggleAiFeatures={handleToggleAiFeatures}
           />

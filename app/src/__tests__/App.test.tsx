@@ -465,6 +465,23 @@ describe('App composition seam', () => {
     expect(reloaded.getState().active).toEqual(DEFAULT_PROMPT_CONFIG)
   })
 
+  it('toggles the Prompt Builder from the menu even after another tab is selected', async () => {
+    const { workspaceFileAccess } = createWorkspaceAccess()
+    const user = userEvent.setup()
+    render(<App workspaceFileAccess={workspaceFileAccess} />)
+
+    const button = screen.getByRole('button', { name: 'Prompt Builder' })
+    await user.click(button)
+    expect(await screen.findByRole('heading', { name: 'Prompt Builder' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Chat' }))
+    expect(button).toHaveClass('is-active')
+    await user.click(button)
+    await waitFor(() => expect(editorPanelMock.mock.lastCall?.[0].openTabs).not.toEqual(
+      expect.arrayContaining([expect.objectContaining({ kind: 'prompt-builder' })]),
+    ))
+    expect(button).not.toHaveClass('is-active')
+  })
+
   it('saves Composer commands and prepares each result mode from the active configuration', async () => {
     const { workspaceFileAccess } = createWorkspaceAccess()
     const user = userEvent.setup()
@@ -610,7 +627,7 @@ describe('App composition seam', () => {
       textToReplace: 'Difficult', textReplacement: 'Simple',
     })])
 
-    await user.click(screen.getByRole('button', { name: 'Prompt Builder' }))
+    act(() => editorPanelMock.mock.lastCall?.[0].onSelectTab('writingi:prompt-builder'))
     await user.click(screen.getByRole('button', { name: /Simplify/ }))
     await user.click(screen.getByRole('button', { name: 'Delete action' }))
     await waitFor(() => expect(screen.getByRole('status', { name: 'Prompt save status' })).toHaveTextContent('Saved'))

@@ -3557,6 +3557,23 @@ describe('EditorPanel tab state', () => {
     expect(toolbar.closest('.editor-view-slot')).not.toHaveStyle({ width: 'calc((100% - var(--panel-handle-width)) * 0.5)' })
   })
 
+  it('opens the Prompt Builder in the right group beside a document', () => {
+    const document = createOpenTab('First document')
+    const builder = { id: 'writingi:prompt-builder', name: 'Prompt Builder', content: '', kind: 'prompt-builder' as const, isDirty: false, isPinned: true }
+    const renderPanel = (open: boolean) => <EditorPanel
+      openTabs={open ? [document, builder] : [document]}
+      activeTabId={open ? builder.id : document.id}
+      panelSize={50}
+      onCloseTab={() => undefined}
+      onSelectTab={() => undefined}
+      onContentChange={() => undefined}
+    />
+    const { rerender } = render(renderPanel(false))
+    rerender(renderPanel(true))
+    expect(screen.getByRole('tablist', { name: 'Left group tabs' })).toHaveTextContent('draft.md')
+    expect(screen.getByRole('tablist', { name: 'Right group tabs' })).toHaveTextContent('Prompt Builder')
+  })
+
   it('reorders tabs by dragging and restores their order offline', () => {
     vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
     const fetch = vi.spyOn(globalThis, 'fetch')

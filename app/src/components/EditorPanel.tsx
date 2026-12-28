@@ -2743,10 +2743,17 @@ export function EditorPanel({
   const previousPersistenceScope = useRef(persistSplitLayout)
   const hasChat = Boolean(chatView)
   const [hadChat, setHadChat] = useState(initialSplit?.chatOpen ?? false)
+  const hasPromptBuilder = documents.some((tab) => tab.kind === 'prompt-builder')
+  const [hadPromptBuilder, setHadPromptBuilder] = useState(false)
   // Assign the new Chat before remembering the active tab of either group.
   if (hasChat !== hadChat && !isInitialWorkspaceRestorePending) {
     setHadChat(hasChat)
     if (hasChat && !rightTabIds.includes(chatTab.id)) setRightTabIds([...rightTabIds, chatTab.id])
+  }
+  if (hasPromptBuilder !== hadPromptBuilder && !isInitialWorkspaceRestorePending) {
+    setHadPromptBuilder(hasPromptBuilder)
+    const builder = documents.find((tab) => tab.kind === 'prompt-builder')
+    if (builder && !rightTabIds.includes(builder.id)) setRightTabIds((ids) => [...ids, builder.id])
   }
   // Keep mounted views in document order when the tab strip is rearranged.
   const views = useMemo(() => hasChat ? [...documents, chatTab] : documents, [documents, hasChat])
@@ -2808,11 +2815,11 @@ export function EditorPanel({
     if (isInitialWorkspaceRestorePending) return
     setRightTabIds((ids) => {
       const current = ids.filter((id) => openTabs.some((tab) => tab.id === id))
-      // A lone Chat keeps its default side for the first Document.
-      if (current.length === openTabs.length && documents.length) return []
+      // Utility tabs keep their default side until a Document opens.
+      if (current.length === openTabs.length && documents.some((tab) => tab.kind !== 'prompt-builder')) return []
       return current.length === ids.length ? ids : current
     })
-  }, [isInitialWorkspaceRestorePending, openTabs, hasChat, documents.length])
+  }, [isInitialWorkspaceRestorePending, openTabs, documents])
   useEffect(() => {
     if (isInitialWorkspaceRestorePending) return
     const ids = openTabs.map((tab) => tab.id)
