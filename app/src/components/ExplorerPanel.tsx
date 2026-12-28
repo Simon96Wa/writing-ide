@@ -60,12 +60,10 @@ const TOAST_TIMEOUT_MS = 3000
 const REVEAL_ITEM_MARGIN_PX = 10
 
 type ExplorerContextMenuState = {
-  itemId: string
-  targetParentId: string
   x: number
   y: number
   triggerElement: HTMLElement | null
-}
+} & ({ itemId: string; targetParentId: string } | { favorite: FileNode })
 
 type ExplorerSearchResult = {
   node: TreeNodeType
@@ -327,7 +325,6 @@ type ExplorerPanelProps = {
   checkedFiles: Set<string>
   activeFileId: string | null
   panelSize: number
-  fileAccessSupported?: boolean
   onPickFolder: () => void
   onPickFile?: () => void
   onOpenExampleProject?: () => void
@@ -359,7 +356,6 @@ export function ExplorerPanel({
   checkedFiles,
   activeFileId,
   panelSize,
-  fileAccessSupported = true,
   onPickFolder,
   onPickFile = () => undefined,
   onOpenExampleProject = () => undefined,
@@ -417,7 +413,8 @@ export function ExplorerPanel({
   const [pendingRenameItemId, setPendingRenameItemId] = useState<string | null>(null)
   const [pendingRevealItemId, setPendingRevealItemId] = useState<string | null>(null)
   const [toastMessage, setToastMessage] = useState<string | null>(null)
-  const [contextMenu, setContextMenu] = useState<ExplorerContextMenuState | null>(null)
+  const [menu, setContextMenu] = useState<ExplorerContextMenuState | null>(null)
+  const contextMenu = menu && 'itemId' in menu ? menu : null
   const [hoveredItemId, setHoveredItemId] = useState<string | null>(null)
   const pendingOpenTimeoutsRef = useRef(new Map<string, number>())
   const toastTimeoutRef = useRef<number | null>(null)
@@ -870,7 +867,7 @@ export function ExplorerPanel({
   }, [openItemContextMenu])
 
   const handleExplorerKeyboardContextMenu = useCallback((event: KeyboardEvent<HTMLDivElement>) => {
-    if (!isContextMenuKeyboardEvent(event) || !mergedTreeData) {
+    if (event.defaultPrevented || !isContextMenuKeyboardEvent(event) || !mergedTreeData) {
       return
     }
 
@@ -1377,6 +1374,26 @@ export function ExplorerPanel({
                   type="button"
                   className="explorer-favorite-tile"
                   key={favorite.id}
+                  onKeyDown={(event) => {
+                    if (isContextMenuKeyboardEvent(event)) {
+                      event.preventDefault()
+                      setContextMenu({
+                        favorite,
+                        triggerElement: event.currentTarget,
+                        ...getContextMenuPosition(event.currentTarget),
+                      })
+                    }
+                  }}
+                  onContextMenu={(event) => {
+                    event.preventDefault()
+                    event.stopPropagation()
+                    setContextMenu({
+                      favorite,
+                      triggerElement: event.currentTarget,
+                      x: event.clientX,
+                      y: event.clientY,
+                    })
+                  }}
                   onClick={() => onOpenFavorite(favorite)}
                   onDoubleClick={() => onOpenFavorite(favorite, 'locked')}
                 >
@@ -1385,6 +1402,19 @@ export function ExplorerPanel({
               ))}
             </div>
           ) : <div className="explorer-section__empty">No favorites yet.</div>}
+          {menu && 'favorite' in menu ? (
+            <ContextMenu
+              label="Favorite actions"
+              position={menu}
+              actions={[{
+                id: 'toggle-favorite',
+                label: 'Remove from Favorites',
+                onSelect: () => onToggleFavorite(menu.favorite),
+              }]}
+              returnFocusTo={menu.triggerElement}
+              onDismiss={() => setContextMenu(null)}
+            />
+          ) : null}
         </div>
       ) : null}
     </section>
@@ -1394,16 +1424,17 @@ export function ExplorerPanel({
       <button
         type="button"
         className="action-button"
-        disabled={status === 'loading' || !fileAccessSupported}
+        disabled={status === 'loading'}
         onClick={isFilesSection ? onPickFile : onPickFolder}
       >
         {isFilesSection ? <OpenFileIcon /> : <OpenFolderIcon />}
         {isFilesSection ? 'Open a file' : 'Open a directory'}
       </button>
-      <span>{isFilesSection ? 'PDF or Markdown from your computer' : 'Choose a folder from your computer'}</span>
-      {!fileAccessSupported ? (
-        <EditorNotice message="Opening files and directories requires a Chromium-based browser." />
-      ) : null}
+      <span>
+        {isFilesSection
+          ? 'PDF or Markdown from your computer'
+          : 'Choose a project folder from your computer. It can be empty or already contain PDFs and Markdown files. You can open more folders.'}
+      </span>
     </div>
   )
 
@@ -1483,7 +1514,7 @@ export function ExplorerPanel({
                     className="action-button action-button--icon action-button--ghost explorer-section__open-button"
                     aria-label={pickerLabel}
                     data-tooltip={pickerLabel}
-                    disabled={status === 'loading' || !fileAccessSupported}
+                    disabled={status === 'loading'}
                     onClick={isFilesSection ? onPickFile : onPickFolder}
                   >
                     {isFilesSection ? <OpenFileIcon /> : <OpenFolderIcon />}
@@ -1564,7 +1595,7 @@ export function ExplorerPanel({
             className="action-button action-button--icon action-button--ghost explorer-section__open-button"
             aria-label={pickerLabel}
             data-tooltip={pickerLabel}
-            disabled={status === 'loading' || !fileAccessSupported}
+            disabled={status === 'loading'}
             onClick={(event) => {
               event.stopPropagation()
               if (isFilesSection) onPickFile()

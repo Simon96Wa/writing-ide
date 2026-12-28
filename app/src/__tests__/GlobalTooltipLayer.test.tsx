@@ -37,6 +37,16 @@ describe('GlobalTooltipLayer', () => {
     expect(tooltip.parentElement).toBe(document.body)
   })
 
+  it.each([100, 600])('clears the AI tooltip when clicking the switch after %i ms', (delay) => {
+    render(<><button data-tooltip="AI Features">AI</button><GlobalTooltipLayer /></>)
+    const toggle = screen.getByRole('button', { name: 'AI' })
+    fireEvent.mouseOver(toggle)
+    act(() => { vi.advanceTimersByTime(delay) })
+    fireEvent.click(toggle)
+    act(() => { vi.advanceTimersByTime(500) })
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+  })
+
   it('hides the tooltip again when the pointer leaves the target', () => {
     render(
       <>

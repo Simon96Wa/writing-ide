@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from '../App'
 import { IndexedDbThreadRepository } from '../assistant-ui/indexeddb-thread-adapter'
 import { assistantSettingsStore } from '../settings/store'
-import { ACTIVE_TAB_KEY, OPEN_TABS_KEY } from '../types/layout'
+import { ACTIVE_TAB_KEY, EDITOR_SPLIT_KEY, OPEN_TABS_KEY } from '../types/layout'
 import type { WorkspaceFileAccess } from '../utils/file-access'
 
 // Keep App, ChatPanel, the runtime/provider, and IndexedDB persistence real.
@@ -79,14 +79,30 @@ describe('App chat loading with the real assistant-ui provider', () => {
       await repository.updateThread('saved-session', (thread) => { thread.title = 'Saved local session' })
     }
 
+    localStorage.setItem(EDITOR_SPLIT_KEY, JSON.stringify({ chatOpen: true }))
     render(<StrictMode><App /></StrictMode>)
 
     await waitFor(() => {
       expect(screen.queryByText('Loading chat sessions...')).not.toBeInTheDocument()
-      expect(screen.getByText(saved ? 'Saved local session' : 'No chat threads yet. Start a new message to create one.')).toBeInTheDocument()
+      expect(screen.getByText(saved ? 'Saved local session' : apiKey ? 'No chat threads yet. Start a new message to create one.' : 'Set up AI chat')).toBeInTheDocument()
     })
     // Availability checks may run, but reading local sessions must not send a chat request.
     expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes('/api/chat'))).toBe(false)
+  })
+
+  it('starts with Chat closed and shows setup only until an API key is added', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+
+    expect(screen.queryByTestId('chat-thread-overview')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Chat', hidden: true }))
+    expect(await screen.findByText('Set up AI chat')).toBeInTheDocument()
+    expect(screen.getByText(/Gemini API key to send messages/)).toBeInTheDocument()
+    expect(screen.queryByText('No Gemini API key available.')).not.toBeInTheDocument()
+
+    await assistantSettingsStore.saveApiKey('test-key', 'test unlock password')
+    expect(await screen.findByText('No chat threads yet. Start a new message to create one.')).toBeInTheDocument()
+    expect(screen.queryByText('Set up AI chat')).not.toBeInTheDocument()
   })
 
   it('guards a draft and completes a provider-owned stream after closing and reopening Chat', async () => {
@@ -133,6 +149,7 @@ describe('App chat loading with the real assistant-ui provider', () => {
     ]))
     localStorage.setItem(ACTIVE_TAB_KEY, 'project/draft.md')
 
+    localStorage.setItem(EDITOR_SPLIT_KEY, JSON.stringify({ chatOpen: true }))
     render(
       <App
         connectivityCapabilities={connectivityCapabilities}

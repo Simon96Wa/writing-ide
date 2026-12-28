@@ -242,6 +242,36 @@
   position: relative;
 }
 
+.editor-welcome {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  margin: auto;
+  padding: var(--editor-inline-padding);
+  overflow: auto;
+}
+
+.editor-welcome p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 14px;
+  text-align: center;
+  text-wrap: balance;
+}
+
+.editor-welcome img {
+  width: min(180px, 100%, 24vh);
+  margin-bottom: 8px;
+  opacity: 0.8;
+}
+
+.editor-welcome .action-button {
+  width: min(228px, 100%);
+  gap: 10px;
+  text-align: left;
+}
+
 .panel--editor .panel-body:not(.chat-panel-body),
 .panel--editor .panel-body--editor {
   position: relative;
@@ -998,6 +1028,11 @@
   animation: pdf-link-flash 1.6s ease-out forwards;
 }
 
+/* Let drags start on the text under saved PDF.js highlights in reading mode. */
+.pdf-viewer-pages .annotationLayer:not(.disabled) section.highlightAnnotation {
+  pointer-events: none;
+}
+
 .pdf-viewer-pages .annotationLayer .pdf-link-source-flash,
 .pdf-viewer-pages .annotationLayer .pdf-highlight-flash {
   background: color-mix(in srgb, var(--accent) 35%, transparent);
@@ -1504,8 +1539,8 @@
   transition: transform 140ms ease;
 }
 
-.editor-toolbar-ai-switch:hover,
-.editor-toolbar-ai-switch:focus-visible {
+.menu-bar .editor-toolbar-ai-switch:hover,
+.menu-bar .editor-toolbar-ai-switch:focus-visible {
   background: #fff6e8;
   border-color: #dfc193;
   outline: none;
@@ -2221,7 +2256,39 @@
   padding: 5px;
 }
 
-.editor-ai-bubble-menu button:where(:not(.chat-send)) {
+.editor-ai-bubble-menu:has(.editor-toolbar-ai-switch) {
+  gap: 0;
+  padding: 1px 3px;
+  border-radius: 12px;
+  box-shadow: 0 2px 8px rgb(70 42 15 / 12%);
+}
+
+.editor-ai-bubble-menu:has(.editor-toolbar-ai-switch) button {
+  height: 22px;
+  padding: 0 5px;
+  color: #716456;
+}
+
+.editor-ai-bubble-menu .editor-toolbar-ai-switch {
+  flex-direction: row-reverse;
+  gap: 4px;
+}
+
+.editor-ai-bubble-menu .editor-toolbar-ai-switch__label {
+  font-size: 10px;
+}
+
+.editor-ai-bubble-menu .editor-toolbar-ai-switch__track {
+  width: 20px;
+  height: 12px;
+}
+
+.editor-ai-bubble-menu .editor-toolbar-ai-switch__thumb {
+  width: 8px;
+  height: 8px;
+}
+
+.editor-ai-bubble-menu button:where(:not(.chat-send, .chat-model-trigger)) {
   border: 0;
   border-radius: 3px;
   background: transparent;
@@ -2233,8 +2300,8 @@
   cursor: pointer;
 }
 
-.editor-ai-bubble-menu button:hover:not(:disabled, .prompt-builder-custom-action button, .chat-send),
-.editor-ai-bubble-menu button:focus-visible:where(:not(.chat-send)) {
+.editor-ai-bubble-menu:not(:has(.editor-toolbar-ai-switch)) button:hover:not(:disabled, .prompt-builder-custom-action button, .chat-send, .chat-model-trigger),
+.editor-ai-bubble-menu button:focus-visible:where(:not(.chat-send, .chat-model-trigger)) {
   background: #fff1e0;
   color: #6f3c06;
   outline: none;
@@ -2300,12 +2367,10 @@
 }
 
 .editor-ai-bubble-menu .chat-model-trigger {
-  color: #8a4b08;
-}
-
-.editor-ai-bubble-menu .chat-model-trigger:hover:not(:disabled),
-.editor-ai-bubble-menu .chat-model-trigger:focus-visible {
-  color: #6f3c06;
+  padding: 3px 5px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
 }
 
 .editor-ai-bubble-menu .chat-model-dropdown {

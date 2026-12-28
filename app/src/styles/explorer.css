@@ -412,8 +412,9 @@
   overflow-y: auto;
 }
 
-.panel-body--empty-state .explorer-section--files.explorer-section--expanded .explorer-section__content {
-  padding-bottom: 34px;
+/* RCT sets a 30px inline minimum even when the file picker is the only content. */
+.explorer-section--files .explorer-section__empty-picker + .rct-tree-root > div:not(:has(> .rct-tree-items-container)) {
+  min-height: 0 !important;
 }
 
 .explorer-section--collapsed .explorer-section__content {
@@ -815,14 +816,15 @@ ul[data-tree-id] {
   cursor: pointer;
 }
 
-.context-menu__item:hover,
-.context-menu__item:focus,
-.context-menu__item:focus-visible,
-.explorer-context-menu__item:hover,
-.explorer-context-menu__item:focus,
-.explorer-context-menu__item:focus-visible {
-  background: rgba(249, 115, 22, 0.12);
+:is(.context-menu__item, .explorer-context-menu__item):focus {
   outline: none;
+}
+
+.context-menu__item:hover,
+.explorer-context-menu__item:hover,
+.context-menu:not(:has(.context-menu__item:hover)) .context-menu__item:focus-visible,
+.explorer-context-menu:not(:has(.explorer-context-menu__item:hover)) .explorer-context-menu__item:focus-visible {
+  background: rgba(249, 115, 22, 0.12);
 }
 
 .tree-name {
@@ -885,7 +887,8 @@ ul[data-tree-id] {
   color: var(--muted);
 }
 
-.explorer-section__empty-picker .action-button {
+.explorer-section__empty-picker .action-button,
+.editor-welcome .action-button {
   display: inline-flex;
   align-items: center;
   gap: 6px;

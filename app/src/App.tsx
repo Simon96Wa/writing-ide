@@ -50,7 +50,6 @@ import {
   type ExplorerWorkingSet,
 } from './utils/explorer-working-set'
 import { collectFileLookup } from './utils/file-tree'
-import { getAppSupportState } from './utils/support-gate'
 import {
   createWorkspacePanelController,
   getWorkspacePanelView,
@@ -91,11 +90,13 @@ import {
 } from './onboarding/sample-workspace'
 import { parseAppDeeplink, type AppDeeplinkIntent } from './deeplinks'
 import { MenuBar } from './components/MenuBar'
+import { flashMenuIcon } from './utils/flashMenuIcon'
 import { ExplorerPanel, getExplorerItemTooltipPath } from './components/ExplorerPanel'
 import { EditorConfirmDialog, EditorPanel } from './components/EditorPanel'
 import { ChatPanel, type ImmediateSelection } from './components/ChatPanel'
 import { GlobalTooltipLayer } from './components/GlobalTooltipLayer'
 import { AssistantSettingsDialog } from './components/AssistantSettingsDialog'
+import { CopyIcon, CopySuccessIcon } from './components/CopyIcon'
 import { OfflineAppInstallBanner } from './components/OfflineAppInstallBanner'
 import { OfflineAppUpdateBanner } from './components/OfflineAppUpdateBanner'
 import { suggestionStore } from './suggestions/store'
@@ -494,7 +495,10 @@ function App({
       showReconnectedNotice: false,
     },
   )
-  const [appSupportState] = useState(() => getAppSupportState())
+  const browserHelpRef = useRef<HTMLDialogElement>(null)
+  const browserHelpUrl = 'https://writingi.de/'
+  const [copyStatus, setCopyStatus] = useState('')
+  const [missingPicker, setMissingPicker] = useState<'file' | 'folder'>('file')
   const [storedWorkspaceRoot] = useState(() => loadWorkspaceRoot())
   const enableSampleWorkspace = sampleWorkspaceEnabled ?? workspaceFileAccess === browserWorkspaceFileAccess
   const storedOpenTabsRef = useRef<StoredOpenTab[]>(loadOpenTabs())
@@ -535,7 +539,7 @@ function App({
   const pendingPanelLayoutFrameRef = useRef<number | undefined>(undefined)
   const explorerPanelRef = usePanelRef()
   const editorPanelRef = usePanelRef()
-  const [chatOpen, setChatOpen] = useState(() => loadEditorSplit().chatOpen ?? loadLayout().chat > 0)
+  const [chatOpen, setChatOpen] = useState(() => loadEditorSplit().chatOpen ?? false)
   const setWorkspaceGroupRef = useCallback((nextGroupRef: GroupImperativeHandle | null) => {
     workspaceGroupRef.current = nextGroupRef
 
@@ -688,6 +692,7 @@ function App({
   const attachmentCaptureGenerationRef = useRef(0)
   const explorerAttachmentCapturesRef = useRef(new Map<string, string>())
   const [aiFeaturesPreference, setAiFeaturesPreference] = useState(loadAiFeaturesEnabled)
+  const [aiPromptDismissed, setAiPromptDismissed] = useState(false)
   const isAiFeaturesEnabled = aiFeaturesPreference && Boolean(assistantSettings.apiKey.trim())
   const [sendSelectionsImmediately, setSendSelectionsImmediately] = useState(false)
   const [immediateSelection, setImmediateSelection] = useState<ImmediateSelection | null>(null)
@@ -908,8 +913,11 @@ function App({
       tabs,
     }
   }, [openTabs, pendingDocumentDeparture])
+  const hasPersonalWorkspace = directoryTrees.length > 0 || fileEntries.length > 0
   const showOfflineAppInstallBanner =
-    !offlineAppState.isSetup
+    workspaceMode === 'real'
+    && hasPersonalWorkspace
+    && !offlineAppState.isSetup
     && offlineAppState.canInstall
     && !offlineAppState.isBannerDismissed
   const pendingWorkspaceSwitchTabs = useMemo(() => {
@@ -1054,7 +1062,7 @@ function App({
       readFile: sampleWorkspaceFileAccess.readFile,
     })
     setWorkspaceMode('sample')
-    setChatOpen(true)
+    setChatOpen(false)
     setExplorerWorkingSet(createExplorerWorkingSet({ directories: [workspace.tree] }))
     updateOpenTabs(defaultTabs)
     setActiveTabId(defaultTabs[0]?.id ?? null)
@@ -1701,8 +1709,11 @@ function App({
   useEffect(() => {
     if (workspaceMode === 'sample') {
       showOnboardingPanelView()
+    } else if (enableSampleWorkspace && didFinishInitialWorkspaceRestore && status === 'idle'
+      && !hasPersonalWorkspace && !favorites.length && !openTabs.length) {
+      void showSampleWorkspace()
     }
-  }, [showOnboardingPanelView, workspaceMode])
+  }, [didFinishInitialWorkspaceRestore, enableSampleWorkspace, favorites.length, hasPersonalWorkspace, openTabs.length, showOnboardingPanelView, showSampleWorkspace, status, workspaceMode])
 
   // The IndexedDB-backed file-access boundary is the sole source of truth for
   // startup restoration. Do not display the sample workspace until its initial
@@ -2211,11 +2222,21 @@ function App({
   const handleToggleSampleWorkspace = useCallback(() => {
     if (status === 'loading') return
     setIsAssistantSettingsOpen(false)
-    if (workspaceMode === 'sample') leaveSampleWorkspace()
-    else handleOpenSampleWorkspace()
-  }, [handleOpenSampleWorkspace, leaveSampleWorkspace, status, workspaceMode])
+    if (workspaceMode !== 'sample') handleOpenSampleWorkspace()
+    else {
+      const workspace = coveredWorkspaceRef.current
+      if (workspace && (workspace.explorer.directories.length || workspace.explorer.fileEntries.length || workspace.tabs.length || favorites.length)) {
+        leaveSampleWorkspace()
+      }
+    }
+  }, [favorites.length, handleOpenSampleWorkspace, leaveSampleWorkspace, status, workspaceMode])
 
   const handleRequestAddDirectory = useCallback(() => {
+    if (workspaceFileAccess === browserWorkspaceFileAccess && typeof window.showDirectoryPicker !== 'function') {
+      setMissingPicker('folder')
+      browserHelpRef.current?.showModal()
+      return
+    }
     if (workspaceMode === 'sample') {
       requestWorkspaceSwitch('folder', handlePickAdditionalFolder)
       return
@@ -2225,15 +2246,20 @@ function App({
       return
     }
     requestWorkspaceSwitch('folder', handlePickFolder)
-  }, [handlePickAdditionalFolder, handlePickFolder, requestWorkspaceSwitch, tree, workspaceMode])
+  }, [handlePickAdditionalFolder, handlePickFolder, requestWorkspaceSwitch, tree, workspaceFileAccess, workspaceMode])
 
   const handleRequestPickFile = useCallback(() => {
+    if (workspaceFileAccess === browserWorkspaceFileAccess && typeof window.showOpenFilePicker !== 'function') {
+      setMissingPicker('file')
+      browserHelpRef.current?.showModal()
+      return
+    }
     if (workspaceMode === 'real') {
       void handlePickFile()
       return
     }
     requestWorkspaceSwitch('file', handlePickFile)
-  }, [handlePickFile, requestWorkspaceSwitch, workspaceMode])
+  }, [handlePickFile, requestWorkspaceSwitch, workspaceFileAccess, workspaceMode])
 
   const handleCancelPickFolder = useCallback(() => {
     getDocumentDepartureController().cancel()
@@ -3022,9 +3048,11 @@ function App({
   const handleAppDeeplink = useCallback((intent: AppDeeplinkIntent) => {
     switch (intent) {
       case 'open-settings':
+        flashMenuIcon('settings')
         handleOpenAssistantSettings()
         return
       case 'open-help':
+        flashMenuIcon('help')
         handleOpenSampleWorkspace()
         return
     }
@@ -3196,18 +3224,19 @@ function App({
     })
   }, [attachmentBlockMessage, connectivityState.isAvailable, isAttachmentSnapshotPending])
 
+  const updateAiFeaturesPreference = useCallback((enabled: boolean) => {
+    setAiFeaturesPreference(enabled)
+    saveAiFeaturesEnabled(enabled)
+  }, [])
+
   const handleToggleAiFeatures = useCallback(() => {
     if (!isAiFeaturesEnabled && !assistantSettings.apiKey.trim()) {
       handleOpenAssistantSettings()
       return
     }
 
-    setAiFeaturesPreference((current) => {
-      const next = !current
-      saveAiFeaturesEnabled(next)
-      return next
-    })
-  }, [assistantSettings.apiKey, handleOpenAssistantSettings, isAiFeaturesEnabled])
+    updateAiFeaturesPreference(!isAiFeaturesEnabled)
+  }, [assistantSettings.apiKey, handleOpenAssistantSettings, isAiFeaturesEnabled, updateAiFeaturesPreference])
 
   const handleRunAiBubbleCommand = useCallback(async (command: AiBubbleMenuCommand, selection: BubbleRewriteSelection, signal: AbortSignal) => {
     if (
@@ -3341,7 +3370,7 @@ function App({
                   checkedFiles={checkedFiles}
                   activeFileId={activeTab?.kind === 'prompt-builder' ? null : activeTab?.id ?? null}
                   panelSize={panelState.layout.explorer}
-                  fileAccessSupported={appSupportState.isSupported}
+
                   onPickFolder={handleRequestAddDirectory}
                   onPickFile={handleRequestPickFile}
                   onOpenExampleProject={handleOpenSampleWorkspace}
@@ -3372,10 +3401,16 @@ function App({
                 <EditorPanel
                   selectionAfterCloseRef={selectionAfterCloseRef}
                   onCloseChat={closeChat}
+                  onOpenChat={() => handleMenuTogglePanel('chat')}
+                  onOpenHelp={handleOpenSampleWorkspace}
+                  onOpenExplorer={() => {
+                    if (!panelState.visibility.explorer) handleMenuTogglePanel('explorer')
+                  }}
                   chatView={chatOpen && (
                     <ChatPanel
                       mode={effectiveChatNavigationMode}
                       missingApiKeyMessage={missingApiKeyMessage}
+                      needsApiKeySetup={assistantSettingsState.status === 'empty'}
                       apiKeyActionLabel={assistantSettingsState.status === 'locked' ? 'Unlock' : assistantSettingsState.hasLegacyKey ? 'Secure key' : 'Add API Key'}
                       unavailableMessage={connectivityState.unavailableMessage}
                       isOverviewLoading={isChatOverviewLoading}
@@ -3462,6 +3497,10 @@ function App({
                   onHighlightContextSelectionChange={handleHighlightContextSelectionChange}
                   onSavedHighlightsChange={handleSavedHighlightsChange}
                   isAiFeaturesEnabled={isAiFeaturesEnabled}
+                  aiActivation={isAiFeaturesEnabled || aiPromptDismissed || isAssistantSettingsOpen ? undefined : {
+                    onToggle: handleToggleAiFeatures,
+                    onDismiss: () => setAiPromptDismissed(true),
+                  }}
                   isAssistantAvailable={connectivityState.isAvailable}
                   modelOptions={assistantModelOptions}
                   selectedModelId={assistantSettings.modelId}
@@ -3624,10 +3663,66 @@ function App({
             </div>
           </div>
         ) : null}
+        <dialog
+          ref={browserHelpRef}
+          onClose={() => setCopyStatus('')}
+          className="settings-dialog browser-help"
+          aria-labelledby="browser-help-title"
+          aria-describedby="browser-help-description"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) event.currentTarget.close()
+          }}
+        >
+          <div className="settings-dialog-header">
+            <div>
+              <p className="panel-kicker">Explorer</p>
+              <h2 id="browser-help-title">Open a {missingPicker} in another browser</h2>
+            </div>
+            <button type="button" className="action-button action-button--ghost" onClick={() => browserHelpRef.current?.close()}>Close</button>
+          </div>
+          <div className="settings-dialog-form">
+            <p id="browser-help-description">
+              This browser does not support choosing a {missingPicker} from your computer in Writing IDE.
+            </p>
+            <ol>
+              <li>
+                Copy the link{' '}
+                <span className="browser-help-link">
+                  <a href={browserHelpUrl}>{browserHelpUrl}</a>
+                  <button
+                    type="button"
+                    className="action-button action-button--ghost"
+                    aria-label="Copy link"
+                    title="Copy link"
+                    onClick={async () => {
+                      try {
+                        await navigator.clipboard.writeText(browserHelpUrl)
+                        setCopyStatus('Copied')
+                      } catch {
+                        setCopyStatus('Select the link and copy it manually.')
+                      }
+                    }}
+                  >
+                    {copyStatus === 'Copied' ? <CopySuccessIcon /> : <CopyIcon />}
+                  </button>
+                </span>
+                <span role="status">{copyStatus}</span>
+              </li>
+              <li>
+                Open the link in <strong><img src="/chrome.png" alt="" width="20" height="20" />Google Chrome</strong>,{' '}
+                <strong><img src="/edge.png" alt="" width="20" height="20" />Microsoft Edge</strong>, or another
+                Chromium-based browser.
+              </li>
+              <li>Then choose <strong>{missingPicker === 'file' ? 'Open a file' : 'Open a directory'}</strong> in the Explorer.</li>
+            </ol>
+            <p className="settings-note">You can also close this message and keep exploring the example project here.</p>
+          </div>
+        </dialog>
         <AssistantSettingsDialog
           isOpen={isAssistantSettingsOpen}
           state={assistantSettingsState}
           onClose={() => setIsAssistantSettingsOpen(false)}
+          onKeyReady={() => updateAiFeaturesPreference(true)}
           onSave={assistantSettingsStore.saveApiKey}
           onUnlock={assistantSettingsStore.unlock}
           onMigrate={assistantSettingsStore.migrateApiKey}

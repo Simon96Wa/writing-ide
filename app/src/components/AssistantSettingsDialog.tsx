@@ -5,6 +5,7 @@ type AssistantSettingsDialogProps = {
   isOpen: boolean
   state: AssistantSettingsState
   onClose: () => void
+  onKeyReady: () => void
   onSave: (apiKey: string, password: string, replaceExisting: boolean) => Promise<boolean>
   onUnlock: (password: string) => Promise<boolean>
   onMigrate: (password: string) => Promise<boolean>
@@ -12,7 +13,7 @@ type AssistantSettingsDialogProps = {
   onRetry: () => Promise<void>
 }
 
-export function AssistantSettingsDialog({ isOpen, state, onClose, onSave, onUnlock, onMigrate, onRemove, onRetry }: AssistantSettingsDialogProps) {
+export function AssistantSettingsDialog({ isOpen, state, onClose, onKeyReady, onSave, onUnlock, onMigrate, onRemove, onRetry }: AssistantSettingsDialogProps) {
   const [apiKey, setApiKey] = useState('')
   const [password, setPassword] = useState('')
   const [isApiKeyVisible, setIsApiKeyVisible] = useState(false)
@@ -37,7 +38,11 @@ export function AssistantSettingsDialog({ isOpen, state, onClose, onSave, onUnlo
     const succeeded = mode === 'remove' ? await onRemove()
       : isSetup ? await onSave(apiKey.trim(), password, mode === 'replace')
         : isMigration ? await onMigrate(password) : await onUnlock(password)
-    if (succeeded) { setPassword(''); setApiKey(''); onClose() }
+    if (!succeeded) return
+    if (mode !== 'remove') onKeyReady()
+    setPassword('')
+    setApiKey('')
+    onClose()
   }
 
   return (
