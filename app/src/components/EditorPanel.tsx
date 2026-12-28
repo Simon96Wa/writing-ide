@@ -3204,6 +3204,12 @@ export function EditorPanel({
                       onSaveTab={onSaveTab}
                       isSaving={tabSaveStates[tab.id] === 'saving'}
                       isAiFeaturesEnabled={isAiFeaturesEnabled}
+                      isAssistantAvailable={isAssistantAvailable}
+                      modelOptions={modelOptions}
+                      selectedModelId={selectedModelId}
+                      missingApiKeyMessage={missingApiKeyMessage}
+                      onSelectModel={onSelectModel}
+                      onOpenSettings={onOpenSettings}
                       onAddSelectionToChat={onAddPdfSelectionToChat}
                       chatBubbleActions={chatBubbleActions}
                       onSendBubbleActionToChat={onSendPdfBubbleActionToChat}
