@@ -1676,8 +1676,9 @@ describe('EditorPanel suggestion review actions', () => {
     const replacement = container.querySelector('.suggestion-insert') as HTMLElement
     await user.click(replacement)
     const textbox = screen.getByRole('textbox', { name: /editor for draft\.md/i })
-    selectEditorText(textbox, 'swift')
-    await user.keyboard('swiftar')
+    // Keep part of the proposal intact so typing never empties the replacement.
+    selectEditorText(textbox, 'ift')
+    await user.keyboard('iftar')
 
     expect(textbox).toHaveFocus()
     expect(container.querySelector('.suggestion-insert')).toHaveTextContent('swiftar')
