@@ -23,7 +23,7 @@ import './styles/explorer.css'
 import './styles/editor.css'
 import './styles/chat.css'
 import { type TreeNode, type FileNode, isDirectoryNode } from './types/file-system'
-import { chatTab, type OpenTab } from './types/editor'
+import { chatTab, promptBuilderTab, type OpenTab } from './types/editor'
 import {
   type PanelId,
   type PanelLayout,
@@ -276,8 +276,6 @@ const openTabAsLocked = (tabs: OpenTab[], newTab: OpenTab) => {
   const nextTabs = tabs.length >= MAX_TABS ? tabs.slice(1) : tabs
   return insertLockedTab(nextTabs, newTab)
 }
-
-const PROMPT_BUILDER_TAB_ID = 'writingi:prompt-builder'
 
 const getFocusedWorkspacePanelId = (): PanelId | undefined => {
   const activeElement = document.activeElement
@@ -1132,7 +1130,9 @@ function App({
         restoredFilesPromise,
         restoredFavoritesPromise,
       ])
-      if (!restoredWorkspaces.length && !restoredFiles.length && !restoredFavorites.length) {
+      const storedTabs = loadOpenTabs()
+      const hasWorkspace = restoredWorkspaces.length || restoredFiles.length || restoredFavorites.length
+      if (!hasWorkspace && !storedTabs.some((tab) => tab.id === promptBuilderTab.id)) {
         return false
       }
 
@@ -1140,7 +1140,6 @@ function App({
         fileEntries: restoredFiles,
         directories: restoredWorkspaces.map((workspace) => workspace.tree),
       })
-      const storedTabs = loadOpenTabs()
       storedOpenTabsRef.current = storedTabs
       const storedActiveTabId = loadActiveTab()
       const restoredTabs: OpenTab[] = []
@@ -1156,6 +1155,12 @@ function App({
       }
 
       for (const tab of storedTabs) {
+        if (tab.id === promptBuilderTab.id) {
+          if (!restoredIds[tab.id]) restoredTabs.push(promptBuilderTab)
+          restoredIds[tab.id] = tab.id
+          continue
+        }
+        if (!hasWorkspace) continue
         try {
           const documentId = await resolvePersistedDocumentId(tab.id)
           restoredIds[tab.id] = documentId
@@ -1192,7 +1197,7 @@ function App({
         ? restoredIds[storedActiveTabId] ?? await resolvePersistedDocumentId(storedActiveTabId)
         : null
       const builderTab = openTabsRef.current.find((tab) => tab.kind === 'prompt-builder')
-      const nextTabs = builderTab ? [...restoredTabs, builderTab] : restoredTabs
+      const nextTabs = builderTab && !restoredIds[builderTab.id] ? [...restoredTabs, builderTab] : restoredTabs
 
       clearAllSaveErrors()
       workspaceModeRef.current = 'real'
@@ -2257,8 +2262,8 @@ function App({
   // Autosave open tabs
   useEffect(() => {
     if (!didFinishInitialWorkspaceRestore || workspaceMode !== 'real') return
-    saveOpenTabs(openTabs.filter((tab) => tab.kind !== 'prompt-builder').map((tab) => ({ id: tab.id, name: tab.name, isPinned: tab.isPinned })))
-    saveActiveTab(activeTabId === PROMPT_BUILDER_TAB_ID ? null : activeTabId)
+    saveOpenTabs(openTabs.map((tab) => ({ id: tab.id, name: tab.name, isPinned: tab.isPinned })))
+    saveActiveTab(activeTabId)
   }, [activeTabId, didFinishInitialWorkspaceRestore, openTabs, workspaceMode])
 
   // Sync save on page unload
@@ -2267,9 +2272,9 @@ function App({
     const handleUnload = (event: BeforeUnloadEvent) => {
       if (workspaceMode === 'sample' && !coveredWorkspaceRef.current) return
       const currentTabs = coveredWorkspaceRef.current?.tabs ?? openTabsRef.current
-      saveOpenTabs(currentTabs.filter((tab) => tab.kind !== 'prompt-builder').map((tab) => ({ id: tab.id, name: tab.name, isPinned: tab.isPinned })))
+      saveOpenTabs(currentTabs.map((tab) => ({ id: tab.id, name: tab.name, isPinned: tab.isPinned })))
       const selectedId = coveredWorkspaceRef.current ? coveredWorkspaceRef.current.activeTabId : activeTabId
-      saveActiveTab(selectedId === PROMPT_BUILDER_TAB_ID ? null : selectedId)
+      saveActiveTab(selectedId)
 
       if (!currentTabs.some((tab) => tab.isDirty)) {
         return
@@ -2968,19 +2973,12 @@ function App({
 
   const handleOpenPromptBuilder = useCallback(() => {
     setIsAssistantSettingsOpen(false)
-    if (openTabsRef.current.some((tab) => tab.id === PROMPT_BUILDER_TAB_ID)) {
-      handleRequestCloseTab(PROMPT_BUILDER_TAB_ID)
+    if (openTabsRef.current.some((tab) => tab.id === promptBuilderTab.id)) {
+      handleRequestCloseTab(promptBuilderTab.id)
       return
     }
-    updateOpenTabs((tabs) => [...tabs, {
-        id: PROMPT_BUILDER_TAB_ID,
-        name: 'Prompt Builder',
-        content: '',
-        kind: 'prompt-builder',
-        isDirty: false,
-        isPinned: true,
-      }])
-    setActiveTabId(PROMPT_BUILDER_TAB_ID)
+    updateOpenTabs((tabs) => [...tabs, promptBuilderTab])
+    setActiveTabId(promptBuilderTab.id)
     if (!panelState.visibility.editor) handleTogglePanel('editor')
   }, [handleRequestCloseTab, handleTogglePanel, panelState.visibility.editor, updateOpenTabs])
 
@@ -3275,7 +3273,7 @@ function App({
             onOpenSettings={handleToggleAssistantSettings}
             isSettingsOpen={isAssistantSettingsOpen}
             onOpenPromptBuilder={handleOpenPromptBuilder}
-            isPromptBuilderActive={openTabs.some((tab) => tab.id === PROMPT_BUILDER_TAB_ID)}
+            isPromptBuilderActive={openTabs.some((tab) => tab.id === promptBuilderTab.id)}
             isAiFeaturesEnabled={isAiFeaturesEnabled}
             onToggleAiFeatures={handleToggleAiFeatures}
           />

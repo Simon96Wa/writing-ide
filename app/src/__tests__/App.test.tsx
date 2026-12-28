@@ -363,7 +363,7 @@ describe('App composition seam', () => {
     }))
     expect(chatPanelMock.mock.lastCall?.[0].hasActiveEditableDocument).toBe(false)
     expect(explorerPanelMock.mock.lastCall?.[0].activeFileId).toBeNull()
-    expect(localStorage.getItem(OPEN_TABS_KEY)).not.toContain('prompt-builder')
+    await waitFor(() => expect(localStorage.getItem(OPEN_TABS_KEY)).toContain('writingi:prompt-builder'))
 
     expect(screen.queryByRole('textbox', { name: 'Chat system prompt' })).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: /^Chat system prompt/ }))
@@ -382,7 +382,7 @@ describe('App composition seam', () => {
 
     view.unmount()
     render(<App workspaceFileAccess={workspaceFileAccess} />)
-    await user.click(screen.getByRole('button', { name: 'Prompt Builder' }))
+    expect(await screen.findByRole('heading', { name: 'Prompt Builder' })).toBeVisible()
     await user.click(screen.getByRole('button', { name: /^Chat system prompt/ }))
     expect(screen.getByRole('textbox', { name: 'Chat system prompt' })).toHaveValue('A saved custom prompt')
     await user.click(screen.getByRole('button', { name: /^Correct/ }))
@@ -423,7 +423,7 @@ describe('App composition seam', () => {
       reader.readAsText(exportedBlob)
     })
     expect(exported).toContain('version: 1')
-    expect(exported).toContain('contextScope: active-document')
+    expect(exported).toContain('contextScope: selection')
     expect(exported).toContain('mode: suggestions')
 
     const importText = async (contents: string) => {
@@ -573,9 +573,8 @@ describe('App composition seam', () => {
     fireEvent.change(screen.getByRole('textbox', { name: 'Action name' }), { target: { value: 'Simplify' } })
     fireEvent.change(screen.getByRole('textbox', { name: 'Action prompt' }), { target: { value: 'Use simpler words.' } })
     await waitFor(() => expect(screen.getByRole('status', { name: 'Prompt save status' })).toHaveTextContent('Saved'))
-    await user.click(screen.getByRole('checkbox', { name: 'Consider whole document' }))
+    expect(screen.getByRole('checkbox', { name: 'Consider whole document' })).not.toBeChecked()
     fireEvent.change(screen.getByRole('textbox', { name: 'Action prompt' }), { target: { value: 'Use clearer words.' } })
-    await user.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(screen.getByRole('status', { name: 'Prompt save status' })).toHaveTextContent('Saved'))
 
     const action = promptConfigStore.getState().active.bubbleActions.find((entry) => entry.label === 'Simplify')
@@ -617,6 +616,7 @@ describe('App composition seam', () => {
     await user.click(await screen.findByRole('button', { name: 'Open restored document' }))
     await user.click(screen.getByRole('button', { name: 'Prompt Builder' }))
     await user.click(await screen.findByRole('button', { name: 'Add action' }))
+    await user.click(screen.getByRole('checkbox', { name: 'Consider whole document' }))
     fireEvent.change(screen.getByRole('textbox', { name: 'Action name' }), { target: { value: 'Simplify' } })
     fireEvent.change(screen.getByRole('textbox', { name: 'Action prompt' }), { target: { value: 'Use simpler words.' } })
     expect(screen.queryByRole('group', { name: 'Context Scope' })).not.toBeInTheDocument()
@@ -659,6 +659,7 @@ describe('App composition seam', () => {
     await user.click(screen.getByRole('button', { name: 'Prompt Builder' }))
     await user.click(await screen.findByRole('button', { name: 'Add action' }))
     await user.click(screen.getByRole('radio', { name: /Send to chat/ }))
+    await user.click(screen.getByRole('checkbox', { name: 'Consider whole document' }))
     fireEvent.change(screen.getByRole('textbox', { name: 'Action name' }), { target: { value: 'Discuss' } })
     fireEvent.change(screen.getByRole('textbox', { name: 'Action prompt' }), { target: { value: 'Discuss this passage.' } })
     await waitFor(() => expect(screen.getByRole('status', { name: 'Prompt save status' })).toHaveTextContent('Saved'))
@@ -707,6 +708,7 @@ describe('App composition seam', () => {
     await user.click(screen.getByRole('button', { name: 'Prompt Builder' }))
     await user.click(await screen.findByRole('button', { name: 'Add action' }))
     await user.click(screen.getByRole('radio', { name: /Send to chat/ }))
+    await user.click(screen.getByRole('checkbox', { name: 'Consider whole document' }))
     fireEvent.change(screen.getByRole('textbox', { name: 'Action name' }), { target: { value: 'Discuss PDF' } })
     fireEvent.change(screen.getByRole('textbox', { name: 'Action prompt' }), { target: { value: 'Discuss this.' } })
     expect(screen.queryByRole('group', { name: 'Context Scope' })).not.toBeInTheDocument()

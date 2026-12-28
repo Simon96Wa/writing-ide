@@ -191,7 +191,7 @@
   min-width: 0;
 }
 
-.tab-chat-icon {
+.tab-icon {
   flex-shrink: 0;
 }
 
@@ -1855,6 +1855,7 @@
 }
 
 .editor-content {
+  position: relative;
   width: min(100%, var(--editor-max-width));
   flex: 1 0 auto;
   min-height: 0;
@@ -2148,6 +2149,13 @@
   border-radius: 16px;
   background: #fffdf9;
   box-shadow: 0 6px 20px rgb(70 42 15 / 18%);
+}
+
+.editor-content > .editor-ai-bubble-menu {
+  width: fit-content;
+  max-width: calc(100% - 16px);
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
 }
 
 .pdf-selection-menu {

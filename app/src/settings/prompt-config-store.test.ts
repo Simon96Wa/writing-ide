@@ -92,7 +92,7 @@ it('saves a custom Edit text action only after its required fields are valid and
   await store.saveNow()
 
   expect(store.getState().active.bubbleActions).toEqual([{
-    id, label: 'Simplify', prompt: 'Make this selection easier to read.', mode: 'edit-text', contextScope: 'active-document',
+    id, label: 'Simplify', prompt: 'Make this selection easier to read.', mode: 'edit-text', contextScope: 'selection',
   }])
   const reloaded = createPromptConfigStore()
   await reloaded.hydrate()
@@ -113,8 +113,8 @@ it('saves and restores a Send to chat action alongside an Edit text action', asy
   await store.saveNow()
 
   expect(store.getState().active.bubbleActions).toEqual([
-    { id: editId, label: 'Simplify', prompt: 'Use simpler words.', mode: 'edit-text', contextScope: 'active-document' },
-    { id: chatId, label: 'Discuss', prompt: 'Discuss this passage.', mode: 'send-to-chat', contextScope: 'active-document' },
+    { id: editId, label: 'Simplify', prompt: 'Use simpler words.', mode: 'edit-text', contextScope: 'selection' },
+    { id: chatId, label: 'Discuss', prompt: 'Discuss this passage.', mode: 'send-to-chat', contextScope: 'selection' },
   ])
   const reloaded = createPromptConfigStore()
   await reloaded.hydrate()
@@ -127,12 +127,12 @@ it('preserves the chosen Bubble action context on import', async () => {
   const id = store.addBubbleAction()
   store.editBubbleAction(id, { label: 'Explain', prompt: 'Explain this.' })
   await store.saveNow()
-  expect(store.getState().active.bubbleActions.find((action) => action.id === id)?.contextScope).toBe('active-document')
+  expect(store.getState().active.bubbleActions.find((action) => action.id === id)?.contextScope).toBe('selection')
 
-  const selectionOnly = exportPromptConfigMarkdown(store.getState().active)
-    .replace('contextScope: active-document', 'contextScope: selection')
-  expect(await store.importMarkdown(selectionOnly)).toBe(true)
-  expect(store.getState().active.bubbleActions[0].contextScope).toBe('selection')
+  const wholeDocument = exportPromptConfigMarkdown(store.getState().active)
+    .replace('contextScope: selection', 'contextScope: active-document')
+  expect(await store.importMarkdown(wholeDocument)).toBe(true)
+  expect(store.getState().active.bubbleActions[0].contextScope).toBe('active-document')
 })
 
 it('activates only valid unique slash commands and restores edits and deletion', async () => {

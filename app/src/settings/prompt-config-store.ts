@@ -196,7 +196,7 @@ export const createPromptConfigStore = () => {
     editTaskPrompt: (command: 'edit' | 'correct', value: string) => editField(command === 'edit' ? 'editDraft' : 'correctDraft', value),
     addBubbleAction: (mode: BubbleAction['mode'] = 'edit-text') => {
       const id = `custom:${crypto.randomUUID()}`
-      editField('bubbleActionDrafts', [...state.bubbleActionDrafts, { id, label: '', prompt: '', mode, contextScope: 'active-document' }])
+      editField('bubbleActionDrafts', [...state.bubbleActionDrafts, { id, label: '', prompt: '', mode, contextScope: 'selection' }])
       return id
     },
     editBubbleAction: (id: string, changes: Partial<Pick<BubbleAction, 'label' | 'prompt' | 'mode' | 'contextScope'>>) => editField('bubbleActionDrafts', state.bubbleActionDrafts.map((action) => action.id === id ? { ...action, ...changes } : action)),

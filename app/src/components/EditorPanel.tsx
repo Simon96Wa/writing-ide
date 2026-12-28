@@ -13,7 +13,7 @@ import StarterKit from '@tiptap/starter-kit'
 import { TableOfContents, type TableOfContentData, type TableOfContentDataItem } from '@tiptap/extension-table-of-contents'
 import { Markdown } from '@tiptap/markdown'
 import { Group, Panel, Separator, type GroupImperativeHandle } from 'react-resizable-panels'
-import { chatTab, type OpenTab } from '../types/editor'
+import { chatTab, promptBuilderTab, type OpenTab } from '../types/editor'
 import { loadEditorSplit, saveEditorSplit } from '../types/layout'
 import type { FileNode } from '../types/file-system'
 import { isExplorerFavoriteEligible } from '../utils/explorer-semantic-model'
@@ -193,9 +193,11 @@ function EditorTabButton({ tab, isActive, onClick, onDoubleClick, onKeyDown }: E
       onKeyDown={onKeyDown}
     >
       {tab.isDirty && <span className="tab-dirty" aria-hidden="true" />}
-      {tab === chatTab && (
-        <svg className="tab-chat-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
-          <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+      {(tab === chatTab || tab.kind === 'prompt-builder') && (
+        <svg className="tab-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+          {tab === chatTab
+            ? <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+            : <path d="M4 3h12l4 4v14H4z M8 11h8M8 15h8M8 19h5" />}
         </svg>
       )}
       <span ref={elementRef} className="tab-label">{displayName}</span>
@@ -2278,6 +2280,7 @@ const TabEditor = ({
     setLockedRanges((current) => current.filter((range) => range.id !== id))
   }
 
+  const selectionChatLabel = sendSelectionsImmediately ? 'Send to chat' : 'Add to chat'
   const selectionHasReservedRange = bubbleMenuSelection.from !== bubbleMenuSelection.to
     && [...runningLockedRanges, ...Object.values(getSuggestionRanges(editor.state))]
       .some((range) => bubbleMenuSelection.from < range.to && bubbleMenuSelection.to > range.from)
@@ -2425,10 +2428,14 @@ const TabEditor = ({
             <button
               type="button"
               className="editor-ai-bubble-menu-command"
-              onMouseDown={(event) => event.preventDefault()}
+              aria-label={selectionChatLabel}
+              data-tooltip={selectionChatLabel}
+              onMouseDown={toolbarButtonMouseDown}
               onClick={handleAddSelectionToChat}
             >
-              {sendSelectionsImmediately ? 'Send to chat' : 'Add to chat'}
+              <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+              </svg>
             </button>
           ) : null}
           {isAtBubbleRewriteCapacity ? (
@@ -2744,7 +2751,7 @@ export function EditorPanel({
   const hasChat = Boolean(chatView)
   const [hadChat, setHadChat] = useState(initialSplit?.chatOpen ?? false)
   const hasPromptBuilder = documents.some((tab) => tab.kind === 'prompt-builder')
-  const [hadPromptBuilder, setHadPromptBuilder] = useState(false)
+  const [hadPromptBuilder, setHadPromptBuilder] = useState(initialSplit?.tabOrder?.includes(promptBuilderTab.id) ?? false)
   // Assign the new Chat before remembering the active tab of either group.
   if (hasChat !== hadChat && !isInitialWorkspaceRestorePending) {
     setHadChat(hasChat)

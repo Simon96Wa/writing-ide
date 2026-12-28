@@ -112,7 +112,6 @@ export function PromptBuilder() {
             <button type="button" className="action-button action-button--text prompt-builder-delete" onClick={() => promptConfigStore.removeBubbleAction(action.id)}>Delete action</button>
           </div>
         )}
-        <button type="button" className="action-button" disabled={status !== 'pending'} onClick={() => void promptConfigStore.saveNow()}>Save</button>
       </div>
       <h2>General</h2>
       <h3>Exchange configuration</h3>
