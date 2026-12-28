@@ -2384,14 +2384,16 @@ const TabEditor = ({
           shouldShow={shouldShowAiBubbleMenu}
           options={{ shift: { crossAxis: true, padding: 8 } }}
         >
-          <GeminiModelPicker
-            modelOptions={modelOptions}
-            selectedModelId={selectedModelId}
-            isDisabled={!isAssistantAvailable}
-            missingApiKeyMessage={missingApiKeyMessage}
-            onSelectModel={onSelectModel}
-            onOpenSettings={onOpenSettings}
-          />
+          <div onMouseDown={(event) => event.preventDefault()}>
+            <GeminiModelPicker
+              modelOptions={modelOptions}
+              selectedModelId={selectedModelId}
+              isDisabled={!isAssistantAvailable}
+              missingApiKeyMessage={missingApiKeyMessage}
+              onSelectModel={onSelectModel}
+              onOpenSettings={onOpenSettings}
+            />
+          </div>
           {onRunAiBubbleCommand ? bubbleCommands.map((command) => (
             <button
               key={command.id}

@@ -1010,10 +1010,13 @@ describe('EditorPanel AI Bubble Menu', () => {
     expect(picker.querySelector('.chat-model-trigger-icon')).toBeInTheDocument()
     expect(correctButton).toHaveClass('editor-ai-bubble-menu-command')
 
+    textbox.focus()
     await user.click(picker)
+    expect(textbox).toHaveFocus()
     expect(screen.getByRole('menuitemradio', { name: 'Gemini 2.5 Flash (Standard)' })).toHaveAttribute('aria-checked', 'true')
 
     await user.click(screen.getByRole('menuitemradio', { name: 'Gemini 2.5 Pro' }))
+    expect(textbox).toHaveFocus()
     expect(onSelectModel).toHaveBeenCalledWith('gemini-2.5-pro')
   })
 
