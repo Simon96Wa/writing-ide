@@ -121,7 +121,7 @@ it('saves and restores a Send to chat action alongside an Edit text action', asy
   expect(reloaded.getState().active.bubbleActions).toEqual(store.getState().active.bubbleActions)
 })
 
-it('always saves custom Bubble actions with selection plus active Document context', async () => {
+it('preserves the chosen Bubble action context on import', async () => {
   const store = createPromptConfigStore()
   await store.hydrate()
   const id = store.addBubbleAction()
@@ -129,10 +129,10 @@ it('always saves custom Bubble actions with selection plus active Document conte
   await store.saveNow()
   expect(store.getState().active.bubbleActions.find((action) => action.id === id)?.contextScope).toBe('active-document')
 
-  const legacy = exportPromptConfigMarkdown(store.getState().active)
+  const selectionOnly = exportPromptConfigMarkdown(store.getState().active)
     .replace('contextScope: active-document', 'contextScope: selection')
-  expect(await store.importMarkdown(legacy)).toBe(true)
-  expect(store.getState().active.bubbleActions[0].contextScope).toBe('active-document')
+  expect(await store.importMarkdown(selectionOnly)).toBe(true)
+  expect(store.getState().active.bubbleActions[0].contextScope).toBe('selection')
 })
 
 it('activates only valid unique slash commands and restores edits and deletion', async () => {

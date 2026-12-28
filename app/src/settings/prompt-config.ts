@@ -66,7 +66,7 @@ export const resolveStoredPromptConfig = (value: unknown): PromptConfig | null =
   if (config.correctPrompt !== undefined && (typeof config.correctPrompt !== 'string' || !config.correctPrompt.trim())) return null
   const bubbleActions = Array.isArray(config.bubbleActions)
     ? config.bubbleActions.map((action: unknown) => action && typeof action === 'object'
-      && (!('contextScope' in action) || action.contextScope === 'selection')
+      && !('contextScope' in action)
       ? { ...action, contextScope: 'active-document' }
       : action)
     : config.bubbleActions

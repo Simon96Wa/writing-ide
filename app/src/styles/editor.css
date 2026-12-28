@@ -613,7 +613,7 @@
   width: min(100%, var(--editor-max-width));
   min-height: 100%;
   margin: 0 auto;
-  padding: 28px 32px 48px;
+  padding: 0 clamp(12px, 5%, 32px) 48px;
   background: #fff;
   color: var(--ink);
   color-scheme: light;
@@ -681,9 +681,11 @@
 
 .prompt-builder-item-trigger {
   position: relative;
-  display: block;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  column-gap: 12px;
   width: 100%;
-  padding: 12px 40px 12px 16px;
+  padding: 14px 40px 14px 16px;
   text-align: left;
   font: inherit;
   color: var(--ink);
@@ -702,6 +704,11 @@
   outline-offset: -2px;
 }
 
+.prompt-builder-item-trigger svg {
+  grid-row: span 2;
+  align-self: center;
+}
+
 .prompt-builder-item-trigger::after {
   content: '▸';
   position: absolute;
@@ -718,22 +725,19 @@
   font-weight: 600;
 }
 
-.prompt-builder-item-meta,
-.prompt-builder-item-preview {
+.prompt-builder-item-meta {
   display: block;
   color: var(--muted);
   font-size: 0.875rem;
 }
 
-.prompt-builder-item-preview {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .prompt-builder-item-editor {
   padding: 16px;
   border-top: 1px solid var(--panel-border);
+}
+
+.prompt-builder-item > .prompt-builder-item-editor {
+  border-top: 0;
 }
 
 .prompt-builder-item-editor label:first-child {
@@ -742,7 +746,7 @@
 
 .prompt-builder-mode {
   min-width: 0;
-  margin: 20px 0 0;
+  margin: 0;
   padding: 0;
   border: 0;
 }
@@ -783,6 +787,11 @@
   color: var(--ink);
   font-family: var(--font-display);
   font-size: 13px;
+}
+
+.prompt-builder-mode-option small {
+  margin-left: 8px;
+  color: var(--muted);
 }
 
 .prompt-builder-mode-option input:checked + span {
@@ -850,13 +859,76 @@
   z-index: 1;
   display: flex;
   flex-wrap: wrap;
-  gap: 12px;
+  gap: 8px 12px;
   align-items: center;
-  margin: 16px 0 24px;
-  padding: 8px 12px;
-  background: var(--panel-bg);
-  border: 1px solid var(--panel-border);
-  border-radius: 8px;
+  padding: 20px 0 8px;
+  background: #fff;
+  border-bottom: 1px solid var(--panel-border);
+}
+
+.prompt-builder-status + p {
+  margin-top: 16px;
+}
+
+.prompt-builder-status h1 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  font-size: clamp(22px, 4vw, 30px);
+}
+
+.prompt-builder-badge {
+  padding: 3px 10px;
+  border-radius: 20px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #8a4b08;
+  background: #fff1e0;
+}
+
+.prompt-builder-badge[data-status='saved'] {
+  color: #256343;
+  background: #e8f5ed;
+}
+
+.prompt-builder .prompt-builder-actions {
+  width: fit-content;
+  max-width: 100%;
+  flex-wrap: wrap;
+  padding: 6px;
+  box-shadow: 0 3px 10px rgb(70 42 15 / 10%);
+}
+
+.prompt-builder-actions .chat-model-trigger {
+  padding-left: 4px;
+  color: #858585;
+  cursor: default;
+}
+
+.prompt-builder-custom-action {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.prompt-builder-custom-action button:last-child {
+  padding: 0 5px;
+  font-size: 16px;
+}
+
+.prompt-builder-custom-action button {
+  overflow-wrap: anywhere;
+}
+
+.prompt-builder-item > .action-button {
+  margin: 0 16px 16px;
+}
+
+.prompt-builder input[type='checkbox'] {
+  accent-color: var(--accent);
+  margin-right: 8px;
 }
 
 .pdf-reading-guide-tools {
@@ -2071,9 +2143,9 @@
   display: flex;
   align-items: center;
   gap: 4px;
-  padding: 4px;
+  padding: 4px 12px 4px 4px;
   border: 1px solid var(--panel-border);
-  border-radius: 6px;
+  border-radius: 16px;
   background: #fffdf9;
   box-shadow: 0 6px 20px rgb(70 42 15 / 18%);
 }
@@ -2098,7 +2170,7 @@
   cursor: pointer;
 }
 
-.editor-ai-bubble-menu button:hover:not(:disabled),
+.editor-ai-bubble-menu button:hover:not(:disabled, .prompt-builder-custom-action button),
 .editor-ai-bubble-menu button:focus-visible {
   background: #fff1e0;
   color: #6f3c06;
@@ -2117,10 +2189,17 @@
   box-shadow: inset 0 0 0 1px rgb(255 255 255 / 45%);
 }
 
+.editor-ai-bubble-menu .prompt-builder-custom-action:has([aria-pressed='true']),
 .editor-ai-bubble-menu .editor-ai-bubble-menu-command:hover:not(:disabled),
 .editor-ai-bubble-menu .editor-ai-bubble-menu-command:focus-visible {
   border-color: #d59d54;
   background: #ffe4bd;
+}
+
+.editor-ai-bubble-menu .chat-model-menu,
+.prompt-builder-actions .chat-model-trigger {
+  padding-right: 8px;
+  border-right: 1px solid var(--panel-border);
 }
 
 .editor-ai-bubble-menu .chat-model-menu {

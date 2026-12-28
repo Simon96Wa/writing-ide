@@ -199,7 +199,7 @@ export const createPromptConfigStore = () => {
       editField('bubbleActionDrafts', [...state.bubbleActionDrafts, { id, label: '', prompt: '', mode, contextScope: 'active-document' }])
       return id
     },
-    editBubbleAction: (id: string, changes: Partial<Pick<BubbleAction, 'label' | 'prompt' | 'mode'>>) => editField('bubbleActionDrafts', state.bubbleActionDrafts.map((action) => action.id === id ? { ...action, ...changes } : action)),
+    editBubbleAction: (id: string, changes: Partial<Pick<BubbleAction, 'label' | 'prompt' | 'mode' | 'contextScope'>>) => editField('bubbleActionDrafts', state.bubbleActionDrafts.map((action) => action.id === id ? { ...action, ...changes } : action)),
     removeBubbleAction: (id: string) => editField('bubbleActionDrafts', state.bubbleActionDrafts.filter((action) => action.id !== id)),
     addSlashCommand: (mode: SlashCommand['mode'] = 'chat') => {
       const id = `custom:${crypto.randomUUID()}`
