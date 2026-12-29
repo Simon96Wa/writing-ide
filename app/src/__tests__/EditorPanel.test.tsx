@@ -3389,6 +3389,24 @@ describe('EditorPanel toolbar', () => {
     })
   })
 
+  it('round-trips nested lists with a trailing non-breaking space before the next item', async () => {
+    const onContentChange = vi.fn()
+    const { unmount } = renderEditorPanel('- *Parent* text\n  - Child\n    - *AskBack* tool\u00a0\n- Next\u00a0\n', onContentChange)
+    const textbox = await screen.findByRole('textbox', { name: /editor for draft\.md/i })
+    expect(textbox.querySelector('li > p > em')).toHaveTextContent('Parent')
+    expect(textbox.querySelector('li li li em')).toHaveTextContent('AskBack')
+    textbox.focus()
+    await userEvent.keyboard('X')
+    const markdown = onContentChange.mock.lastCall?.[1]
+    expect(markdown).toContain('*AskBack* tool\n- Next')
+    unmount()
+
+    renderEditorPanel(markdown)
+    const reopened = await screen.findByRole('textbox', { name: /editor for draft\.md/i })
+    expect(reopened.querySelector('li li li em')).toHaveTextContent('AskBack')
+    expect(reopened.querySelectorAll(':scope > ul > li')).toHaveLength(2)
+  })
+
   it('removes the list marker with Backspace at the start of a heading and keeps its level', async () => {
     renderEditorPanel('- ## weitere')
 
