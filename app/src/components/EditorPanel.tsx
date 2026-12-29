@@ -1370,6 +1370,13 @@ const applySuggestionChanges = (
 const MarkdownListItem = ListItem.extend({
   content: '(paragraph | heading) block*',
   parseMarkdown: (token, helpers) => {
+    // Marked can split a nested list's trailing NBSP into a separate paragraph.
+    // That switches Tiptap to block parsing and leaves the parent text unwrapped.
+    const children = token.tokens
+    const last = children?.at(-1)
+    if (children?.at(-2)?.type === 'list' && last?.type === 'paragraph' && /^\u00a0+$/.test(last.raw ?? '')) {
+      token = { ...token, tokens: children.slice(0, -1) }
+    }
     const parsed = ListItem.config.parseMarkdown?.(token, helpers)
     if (!parsed || Array.isArray(parsed) || !('type' in parsed) || parsed.type !== 'listItem') {
       return parsed ?? []
