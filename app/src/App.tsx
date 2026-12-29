@@ -3476,6 +3476,11 @@ function App({
                   panelSize={workspaceLayout.editor}
                   closeConfirmState={closeConfirmState}
                   onCloseTab={handleRequestCloseTab}
+                  onInvalidContent={(tab) => {
+                    if (!openTabsRef.current.some(({ id }) => id === tab.id)) return
+                    closeTabs([tab.id])
+                    setMessage(`Could not open ${tab.name}. The editor found invalid document content.`)
+                  }}
                   onCloseOtherTabs={handleRequestCloseOtherTabs}
                   onCloseAllTabs={handleRequestCloseAllTabs}
                   favorites={favorites}

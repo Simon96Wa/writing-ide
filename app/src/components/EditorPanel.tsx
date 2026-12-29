@@ -6,7 +6,8 @@ import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffec
 import { Extension, type EditorEvents, type JSONContent } from '@tiptap/core'
 import { EditorContent, useEditor, useEditorState, type Editor } from '@tiptap/react'
 import { BubbleMenu } from '@tiptap/react/menus'
-import { AllSelection, Plugin, TextSelection, type EditorState } from '@tiptap/pm/state'
+import { AllSelection, EditorState, Plugin, TextSelection } from '@tiptap/pm/state'
+import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { Fragment, type Node as ProseMirrorNode } from '@tiptap/pm/model'
 import { closeHistory } from '@tiptap/pm/history'
 import { canJoin } from '@tiptap/pm/transform'
@@ -31,6 +32,8 @@ import type { AssistantModelOption } from '../assistant/model-catalog'
 import { SelectionChatButton } from './SelectionChatButton'
 import { GeminiModelPicker } from './GeminiModelPicker'
 import { getAppDeeplinkHash } from '../deeplinks'
+import { GETTING_STARTED_ID } from '../onboarding/sample-workspace'
+import workflowVideo from '../../../docs/writing-ide-workflow-overview-dynamic.mp4?url'
 import { getSuggestionCardPlacement, type SuggestionCardPlacement } from './suggestionCardPlacement'
 import {
   SKIP_SUGGESTION_TEXT_SYNC_META,
@@ -66,6 +69,7 @@ import {
 
 type TabEditorProps = {
   tab: OpenTab
+  onInvalidContent?: (tab: OpenTab) => void
   notices?: ReactNode
   isActive: boolean
   isReadOnly: boolean
@@ -1362,11 +1366,9 @@ const applySuggestionChanges = (
   }
 }
 
-// Tiptap's Markdown list parser can emit a heading as the first child of a
-// list item (for example, from `- # Heading`). Its ListItem schema requires a
-// paragraph before other block nodes, so make that implicit paragraph explicit
-// before ProseMirror validates the document.
+// Keep headings first so Tiptap's list keymap can lift them on Backspace.
 const MarkdownListItem = ListItem.extend({
+  content: '(paragraph | heading) block*',
   parseMarkdown: (token, helpers) => {
     const parsed = ListItem.config.parseMarkdown?.(token, helpers)
     if (!parsed || Array.isArray(parsed) || !('type' in parsed) || parsed.type !== 'listItem') {
@@ -1374,7 +1376,7 @@ const MarkdownListItem = ListItem.extend({
     }
 
     const content: JSONContent[] = [...(parsed.content ?? [])]
-    if (content[0]?.type !== 'paragraph') {
+    if (content[0]?.type !== 'paragraph' && content[0]?.type !== 'heading') {
       content.unshift({ type: 'paragraph', content: [] })
     }
 
@@ -1383,6 +1385,32 @@ const MarkdownListItem = ListItem.extend({
 })
 
 const adjacentListTypes = new Set(['bulletList', 'orderedList', 'taskList'])
+
+const onboardingVideo = Extension.create({
+  name: 'onboardingVideo',
+  addProseMirrorPlugins() {
+    return [new Plugin({
+      props: {
+        decorations(state) {
+          let position: number | null = null
+          state.doc.forEach((node, offset) => {
+            if (position === null && node.type.name === 'paragraph') position = offset + node.nodeSize
+          })
+          if (position === null) return DecorationSet.empty
+          return DecorationSet.create(state.doc, [Decoration.widget(position, () => {
+            const video = document.createElement('video')
+            video.className = 'onboarding-video'
+            video.controls = true
+            video.preload = 'metadata'
+            video.setAttribute('aria-label', 'Writing IDE workflow overview')
+            video.src = workflowVideo
+            return video
+          }, { key: 'onboarding-video', stopEvent: () => true })])
+        },
+      },
+    })]
+  },
+})
 
 const joinAdjacentLists = Extension.create({
   name: 'joinAdjacentLists',
@@ -1419,6 +1447,7 @@ const joinAdjacentLists = Extension.create({
 
 const TabEditor = ({
   tab,
+  onInvalidContent,
   notices,
   isActive,
   isReadOnly,
@@ -1451,6 +1480,7 @@ const TabEditor = ({
   const suggestionCardRef = useRef<HTMLDivElement | null>(null)
   const suggestionDismissTimer = useRef<number | undefined>(undefined)
   const lastEmittedContentRef = useRef(tab.content)
+  const invalidContentRef = useRef(false)
   const activeSuggestionIdRef = useRef<string | null>(null)
   const lockedRangesRef = useRef<LockedRange[]>([])
   const nextLockedRangeIdRef = useRef(0)
@@ -1513,6 +1543,7 @@ const TabEditor = ({
         scrollParent: () => surfaceRef.current ?? window,
       }),
       Markdown,
+      ...(tab.id === GETTING_STARTED_ID ? [onboardingVideo] : []),
       Placeholder.configure({
         placeholder: 'Write something...',
         emptyEditorClass: 'is-editor-empty',
@@ -1534,12 +1565,19 @@ const TabEditor = ({
     ],
     [handleChapterNavigationUpdate, tab.id, tab.name],
   )
-  const editor = useEditor(
+  const loadedEditor = useEditor(
     {
       shouldRerenderOnTransaction: false,
       extensions,
       content: tab.content,
       contentType: 'markdown',
+      enableContentCheck: true,
+      onContentError: ({ editor }) => {
+        // Tiptap retains the invalid document for recovery. Keep startup plugins
+        // from transforming it before React can close this tab.
+        editor.view.updateState(EditorState.create({ schema: editor.schema }))
+        invalidContentRef.current = true
+      },
       editorProps: {
         attributes: {
           'aria-label': `Editor for ${tab.name}`,
@@ -1582,6 +1620,11 @@ const TabEditor = ({
     },
     [tab.id],
   )
+  const editor = invalidContentRef.current ? null : loadedEditor
+
+  useEffect(() => {
+    if (invalidContentRef.current) onInvalidContent?.(tab)
+  }, [onInvalidContent, tab])
 
   useEffect(() => {
     isActiveRef.current = isActive
@@ -2177,7 +2220,7 @@ const TabEditor = ({
     }
 
     const target = event.target instanceof HTMLElement ? event.target : null
-    if (target?.closest('.ProseMirror, .suggestion-hover-card')) {
+    if (target?.closest('.ProseMirror, .suggestion-hover-card, video')) {
       return
     }
 
@@ -2646,6 +2689,7 @@ type EditorPanelProps = {
   closeConfirmState?: CloseConfirmState | null
   closeConfirmTab?: OpenTab | null
   onCloseTab: (tabId: string) => void
+  onInvalidContent?: (tab: OpenTab) => void
   onCloseOtherTabs?: (tabId: string) => void
   onCloseAllTabs?: (tabId: string) => void
   favorites?: FileNode[]
@@ -2767,6 +2811,7 @@ export function EditorPanel({
   closeConfirmState = null,
   closeConfirmTab = null,
   onCloseTab,
+  onInvalidContent,
   onCloseOtherTabs = () => undefined,
   onCloseAllTabs = () => undefined,
   favorites = [],
@@ -3334,6 +3379,7 @@ export function EditorPanel({
                   : (
                       <TabEditor
                         tab={tab}
+                        onInvalidContent={onInvalidContent}
                         notices={notices}
                         isActive={isVisible}
                         isReadOnly={isReadOnly}

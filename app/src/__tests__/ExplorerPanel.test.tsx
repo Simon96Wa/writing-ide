@@ -387,17 +387,17 @@ describe('ExplorerPanel adapter', () => {
     expect(onPickFolder).toHaveBeenCalledTimes(2)
   })
 
-  it('dismisses Explorer messages in both empty and populated workspaces', () => {
+  it('keeps dismissible Explorer messages outside the scrolling area in empty and populated workspaces', () => {
     const onDismissMessage = vi.fn()
     const { props, rerender } = renderExplorer({ tree: null, message: 'Could not open the selected file.', onDismissMessage })
 
-    expect(screen.getByText('Could not open the selected file.')).toBeInTheDocument()
+    expect(screen.getByText('Could not open the selected file.').closest('.panel-body')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss warning' }))
     expect(screen.queryByText('Could not open the selected file.')).not.toBeInTheDocument()
     expect(onDismissMessage).toHaveBeenCalledTimes(1)
 
     rerender(<ExplorerPanel {...props} tree={project} message="Could not refresh the workspace tree." />)
-    expect(screen.getByText('Could not refresh the workspace tree.')).toBeInTheDocument()
+    expect(screen.getByText('Could not refresh the workspace tree.').closest('.panel-body')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss warning' }))
     expect(onDismissMessage).toHaveBeenCalledTimes(2)
   })

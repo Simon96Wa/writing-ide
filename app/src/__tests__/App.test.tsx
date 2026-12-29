@@ -250,6 +250,27 @@ describe('App composition seam', () => {
     suggestionStore.reset()
   })
 
+  it('skips invalid list content during restore and reports the failed tab in Explorer', async () => {
+    renderRealEditor.current = true
+    const { workspaceFileAccess } = createWorkspaceAccess()
+    workspaceFileAccess.readFile = vi.fn(async (id: string) =>
+      id === 'project/broken.md' ? '- # Heading\n  continuation' : 'First draft',
+    )
+    workspaceFileAccess.writeFile = vi.fn()
+    const draft = { id: 'project/draft.md', name: 'draft.md', isPinned: true }
+    localStorage.setItem(OPEN_TABS_KEY, JSON.stringify([
+      { id: 'project/broken.md', name: 'broken.md', isPinned: false },
+      draft,
+    ]))
+
+    render(<App workspaceFileAccess={workspaceFileAccess} />)
+
+    await waitFor(() => expect(explorerPanelMock.mock.lastCall?.[0].message).toContain('Could not open broken.md'))
+    expect(await screen.findByRole('textbox', { name: /editor for draft.md/i })).toHaveTextContent('First draft')
+    expect(JSON.parse(localStorage.getItem(OPEN_TABS_KEY)!)).toEqual([draft])
+    expect(workspaceFileAccess.writeFile).not.toHaveBeenCalled()
+  })
+
   it('toggles the Chat from the menu and restores its default group', async () => {
     renderRealEditor.current = true
     const { workspaceFileAccess } = createWorkspaceAccess()
