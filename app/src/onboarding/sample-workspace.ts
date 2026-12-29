@@ -5,7 +5,7 @@ import gettingStartedContent from '../../../GETTING_STARTED.md?raw'
 
 const SAMPLE_ROOT_ID = 'sample://workspace'
 const SAMPLE_ROOT_NAME = 'Example Project'
-const GETTING_STARTED_ID = 'sample://workspace/GettingStarted.md'
+export const GETTING_STARTED_ID = 'sample://workspace/GettingStarted.md'
 const ACKNOWLEDGEMENTS_ID = 'sample://workspace/ACKNOWLEDGEMENTS.md'
 
 const SAMPLE_FILES = new Map<string, { name: string; content: string }>([

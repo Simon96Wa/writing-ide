@@ -1911,6 +1911,14 @@
   cursor: default;
 }
 
+.onboarding-video {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  max-height: 60vh;
+  margin: 16px 0;
+}
+
 .editor-content {
   position: relative;
   width: min(100%, var(--editor-max-width));

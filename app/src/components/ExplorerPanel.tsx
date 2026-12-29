@@ -1438,6 +1438,13 @@ export function ExplorerPanel({
     </div>
   )
 
+  const notices = (
+    <>
+      {message ? <EditorNotice key={message} message={message} onDismiss={onDismissMessage} /> : null}
+      {toastMessage ? <EditorNotice key={toastMessage} message={toastMessage} onDismiss={() => setToastMessage(null)} /> : null}
+    </>
+  )
+
   if (isInitialWorkspaceRestorePending) {
     return (
       <section
@@ -1481,8 +1488,8 @@ export function ExplorerPanel({
         <div className="panel-header panel-header--explorer">
           {headerContent}
         </div>
+        {notices}
         <div className="panel-body panel-body--empty-state rct-tree-container">
-          {message ? <EditorNotice key={message} message={message} onDismiss={onDismissMessage} /> : null}
           {searchQuery.trim() ? searchResultsView : favoritesSection}
           {!searchQuery.trim() ? (
           <>
@@ -1719,14 +1726,13 @@ export function ExplorerPanel({
       <div className="panel-header panel-header--explorer">
         {headerContent}
       </div>
+      {notices}
       <div
         ref={explorerBodyRef}
         className="panel-body rct-tree-container"
         onKeyDown={handleExplorerKeyboardContextMenu}
         onContextMenu={handleDirectorySectionWhitespaceContextMenu}
       >
-        {message ? <EditorNotice key={message} message={message} onDismiss={onDismissMessage} /> : null}
-        {toastMessage ? <EditorNotice key={toastMessage} message={toastMessage} onDismiss={() => setToastMessage(null)} /> : null}
         {searchQuery.trim() ? searchResultsView : favoritesSection}
         {!searchQuery.trim() && mergedTreeData ? (
           <>

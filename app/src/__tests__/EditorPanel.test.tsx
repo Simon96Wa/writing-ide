@@ -124,6 +124,7 @@ const normalizeRenderOptions = (
 const renderEditorPanel = (
   content: string,
   optionsOrOnContentChange?: RenderEditorPanelOptions | ((tabId: string, content: string) => void),
+  tabId = 'tab-1',
 ) => {
   const {
     onContentChange,
@@ -150,10 +151,11 @@ const renderEditorPanel = (
       openTabs={[
         {
           ...createOpenTab(content),
+          id: tabId,
           isDirty,
         },
       ]}
-      activeTabId="tab-1"
+      activeTabId={tabId}
       panelSize={panelSize}
       closeConfirmTab={null}
       onCloseTab={() => undefined}
@@ -179,6 +181,22 @@ const renderEditorPanel = (
     />,
   )
 }
+
+it('shows playable workflow video only in the sample getting started document', async () => {
+  const { unmount } = renderEditorPanel('# Welcome\n\nIntroduction.\n\n## Start', { isReadOnly: true }, 'sample://workspace/GettingStarted.md')
+  const video = await screen.findByLabelText('Writing IDE workflow overview') as HTMLVideoElement
+  expect(video).toHaveAttribute('controls')
+  expect(video.src).toContain('writing-ide-workflow-overview-dynamic.mp4')
+  expect(screen.getByText('Introduction.').compareDocumentPosition(video) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(video.compareDocumentPosition(screen.getByRole('heading', { name: 'Start' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  fireEvent.mouseDown(screen.getByText('Introduction.'))
+  expect(screen.getByLabelText('Writing IDE workflow overview')).toBe(video)
+  expect(fireEvent.mouseDown(video, { button: 0 })).toBe(true)
+  unmount()
+
+  renderEditorPanel('# Welcome')
+  expect(screen.queryByLabelText('Writing IDE workflow overview')).toBeNull()
+})
 
 it('flashes a Markdown passage only once per source navigation request', async () => {
   const flash = vi.spyOn(passageNavigation, 'flashPassage').mockImplementation(() => {})
@@ -3371,14 +3389,20 @@ describe('EditorPanel toolbar', () => {
     })
   })
 
-  it('loads a list item whose first block is a heading without crashing', async () => {
-    renderEditorPanel('- # Test heading')
+  it('removes the list marker with Backspace at the start of a heading and keeps its level', async () => {
+    renderEditorPanel('- ## weitere')
 
     const textbox = await screen.findByRole('textbox', { name: /editor for draft\.md/i })
 
-    await waitFor(() => {
-      expect(textbox.querySelector('ul > li > h1')).toHaveTextContent('Test heading')
-    })
+    const heading = textbox.querySelector('ul > li > h2')!
+    expect(heading).toHaveTextContent('weitere')
+    textbox.focus()
+    window.getSelection()?.collapse(heading.firstChild, 0)
+    document.dispatchEvent(new Event('selectionchange'))
+    fireEvent.keyDown(textbox, { key: 'Backspace', keyCode: 8 })
+
+    expect(textbox.querySelector('ul')).toBeNull()
+    expect(textbox.querySelector(':scope > h2')).toHaveTextContent('weitere')
   })
 
   it('restores nested list structure when markdown content is reloaded', async () => {
