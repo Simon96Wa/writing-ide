@@ -1,4 +1,7 @@
+import { useAiActivationPrompt, type AiActivation } from './useAiActivationPrompt'
 import { BubbleActionIcon } from './BubbleActionIcon'
+import { ChatIcon, ExplorerIcon, HelpIcon, PromptBuilderIcon } from './WorkspaceIcons'
+import { flashMenuIcon } from '../utils/flashMenuIcon'
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FocusEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import { Extension, type EditorEvents, type JSONContent } from '@tiptap/core'
 import { EditorContent, useEditor, useEditorState, type Editor } from '@tiptap/react'
@@ -67,6 +70,7 @@ type TabEditorProps = {
   isActive: boolean
   isReadOnly: boolean
   isAiFeaturesEnabled: boolean
+  aiActivation?: AiActivation
   isAssistantAvailable: boolean
   modelOptions: readonly AssistantModelOption[]
   selectedModelId: string
@@ -1419,6 +1423,7 @@ const TabEditor = ({
   isActive,
   isReadOnly,
   isAiFeaturesEnabled,
+  aiActivation,
   isAssistantAvailable,
   modelOptions,
   selectedModelId,
@@ -1982,9 +1987,14 @@ const TabEditor = ({
     return () => observer.disconnect()
   }, [editor, onRunAiBubbleCommand])
 
+  const { prompt: activationPrompt } = useAiActivationPrompt(
+    isActive && bubbleMenuSelection.from !== bubbleMenuSelection.to ? bubbleMenuSelection : null,
+    aiActivation,
+  )
+  const hasActivationPrompt = Boolean(activationPrompt)
   const shouldShowAiBubbleMenu = useCallback(({ state }: { state: EditorState }) => (
     isActive
-    && isAiFeaturesEnabled
+    && (isAiFeaturesEnabled || hasActivationPrompt)
     && !isReadOnly
     && Boolean(editor?.isEditable)
     // Node selections (notably a horizontal rule selected for deletion) are
@@ -1992,7 +2002,7 @@ const TabEditor = ({
     && hasAiBubbleMenuTextSelection(state)
     && ![...getLockedRanges(state), ...Object.values(getSuggestionRanges(state))]
       .some((range) => state.selection.from < range.to && state.selection.to > range.from)
-  ), [editor, isActive, isAiFeaturesEnabled, isReadOnly, lockedRanges, suggestionState.suggestions])
+  ), [editor, isActive, hasActivationPrompt, isAiFeaturesEnabled, isReadOnly, lockedRanges, suggestionState.suggestions])
 
   useEffect(() => {
     if (!editor || editor.isDestroyed) return undefined
@@ -2406,107 +2416,111 @@ const TabEditor = ({
           shouldShow={shouldShowAiBubbleMenu}
           options={{ shift: { crossAxis: true, padding: 8 }, onHide: () => setEditInstruction(null) }}
         >
-          <div onMouseDown={(event) => event.preventDefault()}>
-            <GeminiModelPicker
-              modelOptions={modelOptions}
-              selectedModelId={selectedModelId}
-              isDisabled={!isAssistantAvailable}
-              missingApiKeyMessage={missingApiKeyMessage}
-              onSelectModel={onSelectModel}
-              onOpenSettings={onOpenSettings}
-            />
-          </div>
-          {onRunAiBubbleCommand ? bubbleCommands.map((command) => (
-            <button
-              key={command.id}
-              type="button"
-              className="editor-ai-bubble-menu-command"
-              data-tooltip={command.label}
-              disabled={!isAssistantAvailable || isAtBubbleRewriteCapacity}
-              aria-describedby={
-                isAtBubbleRewriteCapacity ? 'bubble-rewrite-capacity-message' : undefined
-              }
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={() => handleAiBubbleCommand(command)}
-            >
-              <BubbleActionIcon mode="edit-text" />
-              {command.label}
-            </button>
-          )) : null}
-          {onSendBubbleActionToChat ? chatBubbleActions.map((action) => (
-            <button
-              key={action.id}
-              type="button"
-              className="editor-ai-bubble-menu-command"
-              data-tooltip={action.label}
-              disabled={!isAssistantAvailable}
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={() => handleSendBubbleActionToChat(action.id)}
-            >
-              <BubbleActionIcon mode="send-to-chat" />
-              {action.label}
-            </button>
-          )) : null}
-          {isAtBubbleRewriteCapacity ? (
-            <span id="bubble-rewrite-capacity-message" className="editor-ai-bubble-menu-capacity" role="status">
-              Three of three corrections are running.
-            </span>
-          ) : null}
-          {onRunAiBubbleCommand ? (
-            <button
-              type="button"
-              className="editor-ai-bubble-menu-command editor-ai-bubble-menu-chat"
-              ref={editButton}
-              aria-label="Custom edit"
-              data-tooltip="Write your own edit instructions"
-              aria-expanded={editInstruction !== null}
-              disabled={!isAssistantAvailable || isAtBubbleRewriteCapacity}
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={() => setEditInstruction(editInstruction === null ? '' : null)}
-            >
-              <svg aria-hidden="true" width="16" height="16" fill="currentColor" viewBox="0 0 16 16">
-                <path d="M15.502 1.94a.5.5 0 0 1 0 .706L14.459 3.69l-2-2L13.502.646a.5.5 0 0 1 .707 0l1.293 1.293zm-1.75 2.456-2-2L4.939 9.21a.5.5 0 0 0-.121.196l-.805 2.414a.25.25 0 0 0 .316.316l2.414-.805a.5.5 0 0 0 .196-.12l6.813-6.814z" />
-                <path fillRule="evenodd" d="M1 13.5A1.5 1.5 0 0 0 2.5 15h11a1.5 1.5 0 0 0 1.5-1.5v-6a.5.5 0 0 0-1 0v6a.5.5 0 0 1-.5.5h-11a.5.5 0 0 1-.5-.5v-11a.5.5 0 0 1 .5-.5H9a.5.5 0 0 0 0-1H2.5A1.5 1.5 0 0 0 1 2.5z" />
-              </svg>
-            </button>
-          ) : null}
-          {onAddSelectionToChat ? (
-            <SelectionChatButton onAddAction={onAddAction} sendSelectionsImmediately={sendSelectionsImmediately} onClick={handleAddSelectionToChat} />
-          ) : null}
-          {editInstruction !== null ? (
-            <form className="bubble-edit-instruction" onSubmit={(event) => {
-              event.preventDefault()
-              const prompt = editInstruction.trim()
-              if (!prompt) return
-              handleAiBubbleCommand({ ...AI_BUBBLE_MENU_COMMANDS[0], id: 'custom-edit', label: 'Custom edit', prompt })
-            }}>
-              <textarea
-                autoFocus
-                className="chat-textarea"
-                rows={1}
-                aria-label="Edit instructions"
-                placeholder="How should the selection change?"
-                value={editInstruction}
-                onChange={(event) => setEditInstruction(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.nativeEvent.isComposing) return
-                  if (event.key === 'Escape') {
-                    event.preventDefault()
-                    setEditInstruction(null)
-                    editor.commands.focus()
-                  } else if (event.key === 'Enter' && !event.shiftKey) {
-                    event.preventDefault()
-                    event.currentTarget.form?.requestSubmit()
+          {activationPrompt ?? (
+            <>
+              <div onMouseDown={(event) => event.preventDefault()}>
+                <GeminiModelPicker
+                  modelOptions={modelOptions}
+                  selectedModelId={selectedModelId}
+                  isDisabled={!isAssistantAvailable}
+                  missingApiKeyMessage={missingApiKeyMessage}
+                  onSelectModel={onSelectModel}
+                  onOpenSettings={onOpenSettings}
+                />
+              </div>
+              {onRunAiBubbleCommand ? bubbleCommands.map((command) => (
+                <button
+                  key={command.id}
+                  type="button"
+                  className="editor-ai-bubble-menu-command"
+                  data-tooltip={command.label}
+                  disabled={!isAssistantAvailable || isAtBubbleRewriteCapacity}
+                  aria-describedby={
+                    isAtBubbleRewriteCapacity ? 'bubble-rewrite-capacity-message' : undefined
                   }
-                }}
-              />
-              <button type="submit" className="chat-send" aria-label="Send edit instructions" disabled={!editInstruction.trim() || !isAssistantAvailable || isAtBubbleRewriteCapacity}>
-                <svg aria-hidden="true" width="18" height="18" viewBox="0 0 20 20" fill="currentColor">
-                  <path d="M16.25 10 4.5 4.75 8 10l-3.5 5.25L16.25 10Z" />
-                </svg>
-              </button>
-            </form>
-          ) : null}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => handleAiBubbleCommand(command)}
+                >
+                  <BubbleActionIcon mode="edit-text" />
+                  {command.label}
+                </button>
+              )) : null}
+              {onSendBubbleActionToChat ? chatBubbleActions.map((action) => (
+                <button
+                  key={action.id}
+                  type="button"
+                  className="editor-ai-bubble-menu-command"
+                  data-tooltip={action.label}
+                  disabled={!isAssistantAvailable}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => handleSendBubbleActionToChat(action.id)}
+                >
+                  <BubbleActionIcon mode="send-to-chat" />
+                  {action.label}
+                </button>
+              )) : null}
+              {isAtBubbleRewriteCapacity ? (
+                <span id="bubble-rewrite-capacity-message" className="editor-ai-bubble-menu-capacity" role="status">
+                  Three of three corrections are running.
+                </span>
+              ) : null}
+              {onRunAiBubbleCommand ? (
+                <button
+                  type="button"
+                  className="editor-ai-bubble-menu-command editor-ai-bubble-menu-chat"
+                  ref={editButton}
+                  aria-label="Custom edit"
+                  data-tooltip="Write your own edit instructions"
+                  aria-expanded={editInstruction !== null}
+                  disabled={!isAssistantAvailable || isAtBubbleRewriteCapacity}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => setEditInstruction(editInstruction === null ? '' : null)}
+                >
+                  <svg aria-hidden="true" width="16" height="16" fill="currentColor" viewBox="0 0 16 16">
+                    <path d="M15.502 1.94a.5.5 0 0 1 0 .706L14.459 3.69l-2-2L13.502.646a.5.5 0 0 1 .707 0l1.293 1.293zm-1.75 2.456-2-2L4.939 9.21a.5.5 0 0 0-.121.196l-.805 2.414a.25.25 0 0 0 .316.316l2.414-.805a.5.5 0 0 0 .196-.12l6.813-6.814z" />
+                    <path fillRule="evenodd" d="M1 13.5A1.5 1.5 0 0 0 2.5 15h11a1.5 1.5 0 0 0 1.5-1.5v-6a.5.5 0 0 0-1 0v6a.5.5 0 0 1-.5.5h-11a.5.5 0 0 1-.5-.5v-11a.5.5 0 0 1 .5-.5H9a.5.5 0 0 0 0-1H2.5A1.5 1.5 0 0 0 1 2.5z" />
+                  </svg>
+                </button>
+              ) : null}
+              {onAddSelectionToChat ? (
+                <SelectionChatButton onAddAction={onAddAction} sendSelectionsImmediately={sendSelectionsImmediately} onClick={handleAddSelectionToChat} />
+              ) : null}
+              {editInstruction !== null ? (
+                <form className="bubble-edit-instruction" onSubmit={(event) => {
+                  event.preventDefault()
+                  const prompt = editInstruction.trim()
+                  if (!prompt) return
+                  handleAiBubbleCommand({ ...AI_BUBBLE_MENU_COMMANDS[0], id: 'custom-edit', label: 'Custom edit', prompt })
+                }}>
+                  <textarea
+                    autoFocus
+                    className="chat-textarea"
+                    rows={1}
+                    aria-label="Edit instructions"
+                    placeholder="How should the selection change?"
+                    value={editInstruction}
+                    onChange={(event) => setEditInstruction(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.nativeEvent.isComposing) return
+                      if (event.key === 'Escape') {
+                        event.preventDefault()
+                        setEditInstruction(null)
+                        editor.commands.focus()
+                      } else if (event.key === 'Enter' && !event.shiftKey) {
+                        event.preventDefault()
+                        event.currentTarget.form?.requestSubmit()
+                      }
+                    }}
+                  />
+                  <button type="submit" className="chat-send" aria-label="Send edit instructions" disabled={!editInstruction.trim() || !isAssistantAvailable || isAtBubbleRewriteCapacity}>
+                    <svg aria-hidden="true" width="18" height="18" viewBox="0 0 20 20" fill="currentColor">
+                      <path d="M16.25 10 4.5 4.75 8 10l-3.5 5.25L16.25 10Z" />
+                    </svg>
+                  </button>
+                </form>
+              ) : null}
+            </>
+          )}
         </BubbleMenu>
       ) : null}
       <ChapterNavigation
@@ -2614,6 +2628,9 @@ type EditorPanelProps = {
   selectionAfterCloseRef?: React.Ref<(closing: ReadonlySet<string>) => string | null>
   chatView?: ReactNode
   onCloseChat?: () => boolean
+  onOpenChat?: () => void
+  onOpenExplorer?: () => void
+  onOpenHelp?: () => void
   openTabs: OpenTab[]
   activeTabId: string | null
   persistSplitLayout?: boolean
@@ -2654,6 +2671,7 @@ type EditorPanelProps = {
   onHighlightContextSelectionChange?: (tabId: string, selectedHighlightIds: string[]) => void
   onSavedHighlightsChange?: (tabId: string, highlights: PrioritizedPdfHighlight[]) => void
   isAiFeaturesEnabled?: boolean
+  aiActivation?: AiActivation
   isAssistantAvailable?: boolean
   modelOptions?: readonly AssistantModelOption[]
   selectedModelId?: string
@@ -2732,6 +2750,9 @@ export function EditorPanel({
   selectionAfterCloseRef,
   chatView,
   onCloseChat,
+  onOpenChat,
+  onOpenExplorer,
+  onOpenHelp,
   openTabs: documents,
   activeTabId,
   persistSplitLayout = false,
@@ -2770,6 +2791,7 @@ export function EditorPanel({
   onHighlightContextSelectionChange,
   onSavedHighlightsChange,
   isAiFeaturesEnabled = false,
+  aiActivation,
   isAssistantAvailable = false,
   modelOptions = [],
   selectedModelId = '',
@@ -3296,6 +3318,7 @@ export function EditorPanel({
                       onSaveTab={onSaveTab}
                       isSaving={tabSaveStates[tab.id] === 'saving'}
                       isAiFeaturesEnabled={isAiFeaturesEnabled}
+                      aiActivation={aiActivation}
                       isAssistantAvailable={isAssistantAvailable}
                       modelOptions={modelOptions}
                       selectedModelId={selectedModelId}
@@ -3315,6 +3338,7 @@ export function EditorPanel({
                         isActive={isVisible}
                         isReadOnly={isReadOnly}
                         isAiFeaturesEnabled={isAiFeaturesEnabled}
+                        aiActivation={aiActivation}
                         isAssistantAvailable={isAssistantAvailable}
                         modelOptions={modelOptions}
                         selectedModelId={selectedModelId}
@@ -3340,10 +3364,28 @@ export function EditorPanel({
               )})}
             </>
           ) : (
-            <><div className="panel-empty">
-              Open a file from the explorer to start writing. Tabs and
-              history will live here.
-            </div></>
+            <div className="editor-welcome">
+              <p>Open a file from the Explorer to start writing.</p>
+              <img src="/favicon.svg" alt="" />
+              {([
+                ['explorer', 'Open Explorer', ExplorerIcon, onOpenExplorer],
+                ['chat', 'Open Chat', ChatIcon, onOpenChat],
+                ['prompt-builder', 'Open Prompt Builder', PromptBuilderIcon, onOpenPromptBuilder],
+                ['help', 'Open Onboarding & Help', HelpIcon, onOpenHelp],
+              ] as const).map(([target, label, ActionIcon, open]) => (
+                <button
+                  key={target}
+                  type="button"
+                  className="action-button"
+                  onClick={() => {
+                    flashMenuIcon(target)
+                    open?.()
+                  }}
+                >
+                  <ActionIcon /> {label}
+                </button>
+              ))}
+            </div>
           )}
         </div>
         {tabContextMenu ? (

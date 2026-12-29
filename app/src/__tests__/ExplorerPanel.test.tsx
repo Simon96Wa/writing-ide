@@ -402,27 +402,17 @@ describe('ExplorerPanel adapter', () => {
     expect(onDismissMessage).toHaveBeenCalledTimes(2)
   })
 
-  it('disables file and directory pickers when browser file access is unsupported', () => {
-    const onPickFile = vi.fn()
-    const onPickFolder = vi.fn()
-    const tree = deriveExplorerTree(createExplorerWorkingSet({ directories: [project] }))
-    const { props, rerender } = renderExplorer({ tree: null, fileAccessSupported: false, onPickFile, onPickFolder })
+  it('removes a Favorite from its shortcut menu without an open tree', () => {
+    const favorite = project.children[0] as FileNode
+    const onToggleFavorite = vi.fn()
+    const onOpenFavorite = vi.fn()
+    renderExplorer({ tree: null, favorites: [favorite], onToggleFavorite, onOpenFavorite })
 
-    for (const name of ['Open a file', 'Open a directory', 'Open file', 'Open directory']) {
-      expect(screen.getByRole('button', { name })).toBeDisabled()
-      fireEvent.click(screen.getByRole('button', { name }))
-    }
-    expect(screen.getAllByText('Opening files and directories requires a Chromium-based browser.')).toHaveLength(2)
-    fireEvent.click(screen.getAllByRole('button', { name: 'Dismiss warning' })[0])
-    expect(screen.getAllByText('Opening files and directories requires a Chromium-based browser.')).toHaveLength(1)
-    expect(onPickFile).not.toHaveBeenCalled()
-    expect(onPickFolder).not.toHaveBeenCalled()
+    fireEvent.contextMenu(screen.getByRole('button', { name: 'draft' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Remove from Favorites' }))
 
-    rerender(<ExplorerPanel {...props} tree={tree} workspaceMode="sample" directoryIds={[project.id]} />)
-    for (const name of ['Open a file', 'Open a directory', 'Open file', 'Open another directory']) {
-      expect(screen.getByRole('button', { name })).toBeDisabled()
-    }
-    expect(screen.getByRole('button', { name: 'draft.md' })).toBeInTheDocument()
+    expect(onToggleFavorite).toHaveBeenCalledWith(favorite)
+    expect(onOpenFavorite).not.toHaveBeenCalled()
   })
 
   it('renders and invokes a representative Favorite shortcut', () => {

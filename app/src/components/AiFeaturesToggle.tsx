@@ -1,10 +1,11 @@
 type AiFeaturesToggleProps = {
   isEnabled: boolean
   onToggle: () => void
+  showTooltip?: boolean
 }
 
 /** The single interaction and visual contract for the global AI setting. */
-export function AiFeaturesToggle({ isEnabled, onToggle }: AiFeaturesToggleProps) {
+export function AiFeaturesToggle({ isEnabled, onToggle, showTooltip = true }: AiFeaturesToggleProps) {
   return (
     <button
       type="button"
@@ -12,7 +13,7 @@ export function AiFeaturesToggle({ isEnabled, onToggle }: AiFeaturesToggleProps)
       className="editor-toolbar-ai-switch menu-ai-toggle"
       aria-label="AI Features"
       aria-checked={isEnabled}
-      data-tooltip="AI Features"
+      data-tooltip={showTooltip ? 'AI Features' : undefined}
       data-tooltip-placement="right"
       onMouseDown={(event) => event.preventDefault()}
       onClick={onToggle}

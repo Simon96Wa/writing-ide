@@ -1,3 +1,4 @@
+import { CopyIcon, CopySuccessIcon } from './CopyIcon'
 import {
   ActionBarPrimitive,
   AttachmentPrimitive,
@@ -65,6 +66,7 @@ type ChatPanelProps = {
   mode: ChatNavigationMode
   missingApiKeyMessage?: string | null
   apiKeyActionLabel?: string
+  needsApiKeySetup?: boolean
   unavailableMessage?: string | null
   isOverviewLoading?: boolean
   isThreadLoading?: boolean
@@ -520,18 +522,6 @@ const ChatMessageContent = ({
 const PencilIcon = () => (
   <svg aria-hidden="true" viewBox="0 0 16 16">
     <path d="M12.146.146a.5.5 0 0 1 .708 0l3 3a.5.5 0 0 1 0 .708l-10 10a.5.5 0 0 1-.168.11l-5 2a.5.5 0 0 1-.65-.65l2-5a.5.5 0 0 1 .11-.168zM11.207 2.5 13.5 4.793 14.793 3.5 12.5 1.207zm1.586 3L10.5 3.207 4 9.707V10h.5a.5.5 0 0 1 .5.5v.5h.5a.5.5 0 0 1 .5.5v.5h.293zm-9.761 5.175-.106.106-1.528 3.821 3.821-1.528.106-.106A.5.5 0 0 1 5 12.5V12h-.5a.5.5 0 0 1-.5-.5V11h-.5a.5.5 0 0 1-.468-.325" />
-  </svg>
-)
-
-const CopyIcon = () => (
-  <svg aria-hidden="true" viewBox="0 0 16 16">
-    <path fillRule="evenodd" d="M4 2a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zm2-1a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V2a1 1 0 0 0-1-1zM2 5a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1v-1h1v1a2 2 0 0 1-2 2H2a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h1v1z" />
-  </svg>
-)
-
-const CopySuccessIcon = () => (
-  <svg aria-hidden="true" width="16" height="16" fill="currentColor" className="bi bi-check2" viewBox="0 0 16 16">
-    <path d="M13.854 3.646a.5.5 0 0 1 0 .708l-7 7a.5.5 0 0 1-.708 0l-3.5-3.5a.5.5 0 1 1 .708-.708L6.5 10.293l6.646-6.647a.5.5 0 0 1 .708 0" />
   </svg>
 )
 
@@ -1385,10 +1375,14 @@ const ChatThreadListItem = ({
 const ChatOverview = ({
   isLoading = false,
   isCompact = false,
+  needsApiKeySetup = false,
+  onOpenSettings,
   onBeforeThreadChange,
 }: {
   isLoading?: boolean
   isCompact?: boolean
+  needsApiKeySetup?: boolean
+  onOpenSettings?: () => void
   onBeforeThreadChange?: () => boolean
 }) => {
   const [confirmingThreadId, setConfirmingThreadId] = useState<string | null>(null)
@@ -1498,7 +1492,13 @@ const ChatOverview = ({
         </ThreadListPrimitive.Root>
       ) : (
         <div className="panel-empty" data-testid="chat-overview-empty-state">
-          No chat threads yet. Start a new message to create one.
+          {needsApiKeySetup ? (
+            <>
+              <strong>Set up AI chat</strong>
+              <p>Add a Gemini API key to send messages and receive AI responses.</p>
+              {onOpenSettings ? <button type="button" className="action-button action-button--text" onClick={onOpenSettings}>Add API Key</button> : null}
+            </>
+          ) : 'No chat threads yet. Start a new message to create one.'}
         </div>
       )}
     </div>
@@ -1633,6 +1633,7 @@ export function ChatPanel({
   mode,
   missingApiKeyMessage = null,
   apiKeyActionLabel = 'Add API Key',
+  needsApiKeySetup = false,
   unavailableMessage = null,
   isOverviewLoading = false,
   isThreadLoading = false,
@@ -1665,6 +1666,8 @@ export function ChatPanel({
   onImmediateSelectionUnavailable,
 }: ChatPanelProps) {
   const aui = useAui()
+  const hasSavedThreads = useAuiState((state) => state.threads.threadIds.length + state.threads.archivedThreadIds.length > 0)
+  const showSetupInOverview = needsApiKeySetup && mode === 'overview' && !hasSavedThreads
   const isImmediateThreadRunning = useAuiState((state) => state.thread.isRunning)
   const immediateMainThreadId = useAuiState((state) => state.threads.mainThreadId)
   const isMainNewThread = useAuiState((state) => state.threads.mainThreadId === state.threads.newThreadId)
@@ -1841,7 +1844,7 @@ export function ChatPanel({
               }}>Add to chat</button>
             </SelectionToolbarPrimitive.Root>
           ) : null}
-          {missingApiKeyMessage ? (
+          {missingApiKeyMessage && !showSetupInOverview ? (
             <ChatSetupNotice
               message={missingApiKeyMessage}
               actionLabel={apiKeyActionLabel}
@@ -1863,6 +1866,8 @@ export function ChatPanel({
               <ChatOverview
                 isLoading={isOverviewLoading}
                 isCompact={isComposerCompact}
+                needsApiKeySetup={needsApiKeySetup}
+                onOpenSettings={onOpenSettings}
                 onBeforeThreadChange={onBeforeThreadChange}
               />
             </div>

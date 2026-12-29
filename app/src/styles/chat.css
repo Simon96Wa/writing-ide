@@ -181,7 +181,15 @@
 }
 
 .chat-overview > .panel-empty {
-  margin-top: 12px;
+  margin-top: 20px;
+}
+
+.chat-thread > .panel-empty {
+  margin-top: 8px;
+}
+
+.chat-overview > .panel-empty p + .action-button {
+  margin-top: 8px;
 }
 
 .chat-overview-list {

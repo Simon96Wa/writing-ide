@@ -1,3 +1,4 @@
+import { ChatIcon, ExplorerIcon, HelpIcon, PromptBuilderIcon, SettingsIcon } from './WorkspaceIcons'
 import type { PanelId } from '../types/layout'
 import { AiFeaturesToggle } from './AiFeaturesToggle'
 
@@ -57,9 +58,7 @@ export function MenuBar({
           disabled={toggleDisabled.explorer}
           onClick={() => onTogglePanel('explorer')}
         >
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M3 3h7v7H3zM14 3h7v7h-7zM14 14h7v7h-7zM3 14h7v7H3z"/>
-          </svg>
+          <ExplorerIcon />
         </button>
         <button
           type="button"
@@ -86,9 +85,7 @@ export function MenuBar({
           disabled={toggleDisabled.chat}
           onClick={() => onTogglePanel('chat')}
         >
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
-          </svg>
+          <ChatIcon />
         </button>
       </div>
       <div className="menu-bottom-actions">
@@ -99,12 +96,10 @@ export function MenuBar({
           aria-label="Prompt Builder"
           data-tooltip="Prompt Builder"
           data-tooltip-placement="right"
+          data-menu-panel="prompt-builder"
           onClick={onOpenPromptBuilder}
         >
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M4 3h12l4 4v14H4z" />
-            <path d="M8 11h8M8 15h8M8 19h5" />
-          </svg>
+          <PromptBuilderIcon />
         </button>
         <button
           type="button"
@@ -113,13 +108,10 @@ export function MenuBar({
           aria-pressed={isHelpActive}
           data-tooltip="Onboarding & Help"
           data-tooltip-placement="right"
+          data-menu-panel="help"
           onClick={onOpenHelp}
         >
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M9.09 9a3 3 0 1 1 5.82 1c0 2-3 3-3 3"/>
-            <path d="M12 17h.01"/>
-            <circle cx="12" cy="12" r="10"/>
-          </svg>
+          <HelpIcon />
         </button>
         <button
           type="button"
@@ -127,12 +119,10 @@ export function MenuBar({
           aria-label="Settings"
           data-tooltip="Settings"
           data-tooltip-placement="right"
+          data-menu-panel="settings"
           onClick={onOpenSettings}
         >
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <circle cx="12" cy="12" r="3"/>
-            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/>
-          </svg>
+          <SettingsIcon />
         </button>
       </div>
     </nav>

@@ -450,21 +450,43 @@ describe('PdfViewerTab', () => {
     const onAddSelectionToChat = vi.fn()
     function Panel() {
       const [enabled, setEnabled] = useState(false)
+      const [dismissed, setDismissed] = useState(false)
+      const [settingsOpen, setSettingsOpen] = useState(false)
       return <>
+        {settingsOpen && <button onClick={() => setSettingsOpen(false)}>Close settings</button>}
         <AiFeaturesToggle isEnabled={enabled} onToggle={() => setEnabled(!enabled)} />
-        <PdfViewerTab tab={pdfTab} isActive isAiFeaturesEnabled={enabled} onAddSelectionToChat={onAddSelectionToChat} />
+        <PdfViewerTab
+          tab={pdfTab}
+          isActive
+          isAiFeaturesEnabled={enabled}
+          missingApiKeyMessage="Missing key"
+          aiActivation={enabled || dismissed || settingsOpen ? undefined : { onToggle: () => setSettingsOpen(true), onDismiss: () => setDismissed(true) }}
+          onAddSelectionToChat={onAddSelectionToChat}
+        />
       </>
     }
     render(<StrictMode><Panel /></StrictMode>)
     await screen.findByLabelText('PDF reader for selection.pdf')
     fireEvent.mouseUp(appendSelectionTarget('Already selected PDF text.'))
+    const user = userEvent.setup()
+    const menu = await screen.findByRole('toolbar', { name: 'PDF selection menu' })
+    expect(menu).not.toHaveTextContent('Add API Key')
+    const toggle = within(menu).getByRole('switch', { name: 'AI Features' })
+    expect(toggle).not.toHaveAttribute('data-tooltip')
+    await user.click(toggle)
+    fireEvent(document, new Event('selectionchange'))
+    expect(menu).not.toBeInTheDocument()
+    expect(screen.queryByRole('toolbar', { name: 'PDF selection menu' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Close settings' }))
+    fireEvent.mouseUp(appendSelectionTarget('New selection after settings.'))
+    await user.click(screen.getByRole('button', { name: 'Dismiss AI prompt for all tabs' }))
+    fireEvent.mouseUp(appendSelectionTarget('Another selection.'))
     expect(screen.queryByRole('toolbar', { name: 'PDF selection menu' })).not.toBeInTheDocument()
 
-    const user = userEvent.setup()
     await user.click(screen.getByRole('switch', { name: 'AI Features' }))
     expect(await screen.findByRole('toolbar', { name: 'PDF selection menu' })).toBeVisible()
     await user.click(screen.getByRole('button', { name: 'Add to chat' }))
-    expect(onAddSelectionToChat).toHaveBeenCalledWith(expect.objectContaining({ text: 'Already selected PDF text.' }))
+    expect(onAddSelectionToChat).toHaveBeenCalledWith(expect.objectContaining({ text: 'Another selection.' }))
   })
 
   it('adds an exact active-reader selection through an accessible action menu', async () => {

@@ -3,7 +3,7 @@ import { webcrypto } from 'node:crypto'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from '../App'
-import { ACTIVE_TAB_KEY, EDITOR_SPLIT_KEY, LAYOUT_STORAGE_KEY, OPEN_TABS_KEY } from '../types/layout'
+import { ACTIVE_TAB_KEY, EDITOR_SPLIT_KEY, OPEN_TABS_KEY } from '../types/layout'
 import type { FileNode, TreeNode } from '../types/file-system'
 import type { WorkspaceFileAccess, WorkspaceSnapshot } from '../utils/file-access'
 import type { OfflineAppOrchestrator, OfflineAppState } from '../pwa/offline-app'
@@ -137,10 +137,6 @@ vi.mock('../components/ChatPanel', () => ({
   },
 }))
 
-vi.mock('../components/AssistantSettingsDialog', () => ({
-  AssistantSettingsDialog: () => null,
-}))
-
 vi.mock('../components/GlobalTooltipLayer', () => ({ GlobalTooltipLayer: () => null }))
 
 vi.mock('../assistant-ui/chat-runtime', async (importOriginal) => ({
@@ -232,6 +228,7 @@ const setViewportWidth = (width: number) => {
 describe('App composition seam', () => {
   beforeEach(async () => {
     localStorage.clear()
+    localStorage.setItem(EDITOR_SPLIT_KEY, JSON.stringify({ chatOpen: true }))
     assistantSettingsStore.reset()
     vi.stubGlobal('crypto', webcrypto)
     await assistantSettingsStore.saveApiKey('test-key', 'test unlock password', true)
@@ -244,9 +241,6 @@ describe('App composition seam', () => {
     runtimeStateChange.current = null
     renderRealEditor.current = false
     setViewportWidth(1280)
-    vi.spyOn(window.navigator, 'userAgent', 'get').mockReturnValue(
-      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/136.0.0.0 Safari/537.36',
-    )
   })
 
   afterEach(() => {
@@ -261,7 +255,10 @@ describe('App composition seam', () => {
     const { workspaceFileAccess } = createWorkspaceAccess()
     localStorage.setItem(OPEN_TABS_KEY, JSON.stringify([{ id: 'project/draft.md', name: 'draft.md', isPinned: true }]))
     const user = userEvent.setup()
+    localStorage.removeItem(EDITOR_SPLIT_KEY)
     const view = render(<App workspaceFileAccess={workspaceFileAccess} />)
+    await screen.findByRole('tab', { name: 'draft.md' })
+    await user.click(screen.getByRole('button', { name: 'Chat' }))
     const chat = await screen.findByRole('tab', { name: 'Chat' })
     await waitFor(() => expect(chat.closest('[role="tablist"]')).toHaveAccessibleName('Right group tabs'))
     fireEvent.contextMenu(chat)
@@ -318,6 +315,7 @@ describe('App composition seam', () => {
     ]))
     localStorage.setItem(ACTIVE_TAB_KEY, 'project/draft.md')
     localStorage.setItem(EDITOR_SPLIT_KEY, JSON.stringify({
+      chatOpen: true,
       rightTabIds: ['project/notes.md', 'project/missing.md'],
       leftActiveTabId: 'project/draft.md', rightActiveTabId: 'project/notes.md', leftWidth: 50,
     }))
@@ -334,6 +332,45 @@ describe('App composition seam', () => {
     expect(screen.getByRole('tablist', { name: 'Right group tabs' })).toBeVisible()
     expect(screen.queryByRole('tab', { name: 'missing.md' })).not.toBeInTheDocument()
     expect(screen.getByLabelText('Chat availability')).toHaveTextContent('You are offline.')
+  })
+
+  it('suspends the AI selection prompt while the API key dialog is open', async () => {
+    assistantSettingsStore.reset()
+    await assistantSettingsStore.hydrateFromStorage()
+    const { workspaceFileAccess } = createWorkspaceAccess()
+    render(<App workspaceFileAccess={workspaceFileAccess} />)
+    await waitFor(() => expect(editorPanelMock.mock.lastCall?.[0].aiActivation).toBeDefined())
+    act(() => editorPanelMock.mock.lastCall?.[0].aiActivation.onToggle())
+    const close = await screen.findByRole('button', { name: 'Close assistant settings' })
+    expect(editorPanelMock.mock.lastCall?.[0].aiActivation).toBeUndefined()
+    fireEvent.click(close)
+    expect(editorPanelMock.mock.lastCall?.[0].aiActivation).toBeDefined()
+  })
+
+  it.each(['unlock', 'setup'])('enables AI after successful key %s from the selection switch', async (mode) => {
+    assistantSettingsStore.reset()
+    await assistantSettingsStore.hydrateFromStorage()
+    if (mode === 'setup') await assistantSettingsStore.removeApiKey()
+    const { workspaceFileAccess } = createWorkspaceAccess()
+    render(<App workspaceFileAccess={workspaceFileAccess} />)
+    await waitFor(() => expect(editorPanelMock.mock.lastCall?.[0].aiActivation).toBeDefined())
+    act(() => editorPanelMock.mock.lastCall?.[0].aiActivation.onToggle())
+    if (mode === 'setup') {
+      fireEvent.change(await screen.findByLabelText('Gemini API key', { selector: 'input' }), { target: { value: 'test-key' } })
+    }
+    fireEvent.change(await screen.findByLabelText(/unlock password/i), { target: { value: 'test unlock password' } })
+    expect(editorPanelMock.mock.lastCall?.[0].isAiFeaturesEnabled).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: mode === 'setup' ? 'Save encrypted key' : 'Unlock' }))
+    await waitFor(() => expect(editorPanelMock.mock.lastCall?.[0].isAiFeaturesEnabled).toBe(true))
+    expect(localStorage.getItem('editor-ai-features-enabled')).toBe('true')
+  })
+
+  it('dismisses the AI selection prompt across editors for the current app session', async () => {
+    const { workspaceFileAccess } = createWorkspaceAccess()
+    render(<App workspaceFileAccess={workspaceFileAccess} />)
+    await waitFor(() => expect(editorPanelMock.mock.lastCall?.[0].aiActivation).toBeDefined())
+    act(() => editorPanelMock.mock.lastCall?.[0].aiActivation.onDismiss())
+    expect(editorPanelMock.mock.lastCall?.[0].aiActivation).toBeUndefined()
   })
 
   it('only enables saved editor AI features while the API key is unlocked', async () => {
@@ -890,7 +927,7 @@ describe('App composition seam', () => {
       { id: 'project/draft.md', name: 'draft.md', isPinned: true },
     ]))
     localStorage.setItem(ACTIVE_TAB_KEY, 'project/draft.md')
-    localStorage.setItem(LAYOUT_STORAGE_KEY, JSON.stringify({ explorer: 22, editor: 78, chat: 0 }))
+    localStorage.removeItem(EDITOR_SPLIT_KEY)
     const user = userEvent.setup()
 
     render(<App workspaceFileAccess={workspaceFileAccess} />)
@@ -1219,7 +1256,7 @@ describe('App composition seam', () => {
       unavailableMessage: 'You are offline. Local work remains available; AI features require a connection.',
       showReconnectedNotice: false,
     })
-    localStorage.setItem(LAYOUT_STORAGE_KEY, JSON.stringify({ explorer: 22, editor: 78, chat: 0 }))
+    localStorage.removeItem(EDITOR_SPLIT_KEY)
     const user = userEvent.setup()
 
     render(<App workspaceFileAccess={workspaceFileAccess} connectivityCapabilities={connectivityCapabilities} />)
@@ -1722,16 +1759,23 @@ describe('App composition seam', () => {
     expect(writeBinaryFile).toHaveBeenCalledTimes(2)
   })
 
-  it('keeps the central PWA install capability available through its accessible banner', async () => {
+  it('offers offline installation after opening a personal folder from onboarding', async () => {
     const { offlineAppOrchestrator, requestInstall } = createOfflineApp({
       isSetup: false,
       canInstall: true,
     })
     const user = userEvent.setup()
 
-    render(<App offlineAppOrchestrator={offlineAppOrchestrator} />)
+    const { workspaceFileAccess } = createWorkspaceAccess({ restoreWorkspaces: async () => ({ workspaces: [] }) })
+    workspaceFileAccess.pickWorkspace = vi.fn(async () => createSnapshot())
+    render(<App offlineAppOrchestrator={offlineAppOrchestrator} workspaceFileAccess={workspaceFileAccess} sampleWorkspaceEnabled />)
 
-    const banner = screen.getByRole('region', { name: 'Offline use' })
+    await waitFor(() => expect(explorerPanelMock.mock.lastCall?.[0].workspaceMode).toBe('sample'))
+    expect(screen.queryByRole('region', { name: 'Offline use' })).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Open example project' }))
+    expect(screen.getByLabelText('Explorer root')).toHaveTextContent('sample://workspace/GettingStarted.md')
+    act(() => explorerPanelMock.mock.lastCall?.[0].onPickFolder())
+    const banner = await screen.findByRole('region', { name: 'Offline use' })
     await user.click(within(banner).getByRole('button', { name: 'Install for offline use' }))
 
     expect(requestInstall).toHaveBeenCalledOnce()
@@ -1786,7 +1830,8 @@ describe('App composition seam', () => {
     expect(chatPanelMock.mock.lastCall?.[0].pendingAttachments).toHaveLength(1)
   })
 
-  it('shows the sample project files in the Explorer when no real entry can be restored', async () => {
+  it('shows the sample project with Chat closed when no real entry can be restored', async () => {
+    localStorage.setItem(EDITOR_SPLIT_KEY, JSON.stringify({ chatOpen: true }))
     const { workspaceFileAccess } = createWorkspaceAccess({
       restoreWorkspaces: async () => ({ workspaces: [] }),
     })
@@ -1795,6 +1840,7 @@ describe('App composition seam', () => {
 
     await waitFor(() => expect(screen.getByLabelText('Explorer restoration state')).toHaveTextContent('ready'))
     expect(screen.getByLabelText('Explorer root')).toHaveTextContent('sample://workspace/GettingStarted.md')
+    expect(editorPanelMock.mock.lastCall?.[0].chatView).toBeFalsy()
     expect(explorerPanelMock.mock.lastCall?.[0].tree).toEqual(expect.objectContaining({
       children: expect.arrayContaining([
         expect.objectContaining({
@@ -1811,21 +1857,29 @@ describe('App composition seam', () => {
     }))
   })
 
-  it('shows the sample workspace in Firefox while disabling file access', async () => {
-    const userAgent = vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 Firefox/138.0')
-    try {
-      const { workspaceFileAccess } = createWorkspaceAccess({
-        restoreWorkspaces: async () => ({ workspaces: [] }),
-      })
-      render(<App workspaceFileAccess={workspaceFileAccess} sampleWorkspaceEnabled />)
-
-      await waitFor(() => expect(screen.getByLabelText('Explorer restoration state')).toHaveTextContent('ready'))
-      expect(screen.getByLabelText('Explorer root')).toHaveTextContent('sample://workspace/GettingStarted.md')
-      expect(explorerPanelMock.mock.lastCall?.[0].fileAccessSupported).toBe(false)
-      expect(document.querySelector('.app-shell')).not.toHaveAttribute('inert')
-    } finally {
-      userAgent.mockRestore()
-    }
+  it('explains only the missing picker when requested in the sample workspace', async () => {
+    vi.stubGlobal('showOpenFilePicker', undefined)
+    vi.stubGlobal('showDirectoryPicker', vi.fn())
+    const dialog = vi.fn(function (this: HTMLDialogElement) {
+      this.open = true
+    })
+    render(<App sampleWorkspaceEnabled />)
+    const help = document.querySelector('dialog')!
+    help.showModal = dialog
+    help.close = () => { help.open = false }
+    await waitFor(() => expect(screen.getByLabelText('Explorer restoration state')).toHaveTextContent('ready'))
+    expect(dialog).not.toHaveBeenCalled()
+    act(() => explorerPanelMock.mock.lastCall?.[0].onPickFile())
+    fireEvent.click(screen.getByRole('heading', { name: 'Open a file in another browser' }))
+    expect(help.open).toBe(true)
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal('navigator', Object.create(navigator, { clipboard: { value: { writeText } } }))
+    fireEvent.click(within(help).getByRole('button', { name: 'Copy link' }))
+    expect(await within(help).findByText('Copied')).toBeVisible()
+    expect(writeText).toHaveBeenCalledWith('https://writingi.de/')
+    fireEvent.click(help)
+    expect(help.open).toBe(false)
+    expect(screen.getByLabelText('Explorer root')).toHaveTextContent('sample://workspace/GettingStarted.md')
   })
 
   it('reveals the edited document after Help without rescanning or reading it again', async () => {

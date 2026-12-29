@@ -77,7 +77,6 @@ export default defineConfig({
             'src/utils/**/*.test.ts',
           ],
           exclude: [
-            'src/utils/support-gate.test.ts',
           ],
         },
       },
@@ -95,7 +94,6 @@ export default defineConfig({
             'src/pwa/offline-app.test.ts',
             'src/settings/**/*.test.ts',
             'src/styles/editor.test.tsx',
-            'src/utils/support-gate.test.ts',
           ],
         },
       },

@@ -62,12 +62,12 @@
 .offline-app-install-banner {
   z-index: 2;
   display: flex;
-  min-height: 52px;
+  min-height: 38px;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
   margin-left: 52px;
-  padding: 10px 18px;
+  padding: 3px 18px;
   border-bottom: 1px solid rgba(249, 115, 22, 0.24);
   background: linear-gradient(90deg, rgba(255, 243, 224, 0.98), rgba(255, 250, 245, 0.98));
   color: #6d430d;
@@ -85,7 +85,7 @@
 .offline-app-install-banner button {
   border: 1px solid #ea580c;
   border-radius: 8px;
-  padding: 7px 11px;
+  padding: 4px 10px;
   background: #ea580c;
   color: #fff;
   font: inherit;

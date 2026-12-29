@@ -212,6 +212,35 @@ it('flashes a Markdown passage only once per source navigation request', async (
   }
 })
 
+it('opens workspace tools from the empty editor', async () => {
+  const user = userEvent.setup()
+  const onOpenExplorer = vi.fn()
+  const onOpenChat = vi.fn()
+  const onOpenHelp = vi.fn()
+  const onOpenPromptBuilder = vi.fn()
+  render(<EditorPanel
+    openTabs={[]}
+    activeTabId={null}
+    panelSize={50}
+    onCloseTab={vi.fn()}
+    onSelectTab={vi.fn()}
+    onContentChange={vi.fn()}
+    onOpenChat={onOpenChat}
+    onOpenExplorer={onOpenExplorer}
+    onOpenHelp={onOpenHelp}
+    onOpenPromptBuilder={onOpenPromptBuilder}
+  />)
+
+  await user.click(screen.getByRole('button', { name: 'Open Explorer' }))
+  expect(onOpenExplorer).toHaveBeenCalledOnce()
+  await user.click(screen.getByRole('button', { name: 'Open Chat' }))
+  expect(onOpenChat).toHaveBeenCalledOnce()
+  await user.click(screen.getByRole('button', { name: 'Open Prompt Builder' }))
+  expect(onOpenPromptBuilder).toHaveBeenCalledOnce()
+  await user.click(screen.getByRole('button', { name: 'Open Onboarding & Help' }))
+  expect(onOpenHelp).toHaveBeenCalledOnce()
+})
+
 it('renders a Prompt Builder tab as a form without mounting a Document editor', async () => {
   const onContentChange = vi.fn()
   render(<EditorPanel
@@ -703,6 +732,7 @@ describe('EditorPanel AI Bubble Menu', () => {
           onSelectTab={() => undefined}
           onContentChange={() => undefined}
           isAiFeaturesEnabled={enabled}
+          aiActivation={enabled ? undefined : { onToggle: () => setEnabled(true), onDismiss: vi.fn() }}
           isAssistantAvailable
           onAddSelectionToChat={onAddSelectionToChat}
         />
@@ -716,7 +746,8 @@ describe('EditorPanel AI Bubble Menu', () => {
 
     const user = userEvent.setup()
     const toggle = screen.getByRole('switch', { name: 'AI Features' })
-    await user.click(toggle)
+    await screen.findByRole('button', { name: 'Dismiss AI prompt for all tabs' })
+    await user.click(screen.getAllByRole('switch', { name: 'AI Features' })[1])
     expect(await screen.findByRole('button', { name: 'Add to chat' })).toBeInTheDocument()
     await act(async () => { await new Promise(resolve => requestAnimationFrame(resolve)) })
     expect(screen.getByRole('button', { name: 'Add to chat' })).toBeVisible()
@@ -1646,10 +1677,11 @@ describe('EditorPanel suggestion review actions', () => {
     await user.click(replacement)
     const textbox = screen.getByRole('textbox', { name: /editor for draft\.md/i })
     selectEditorText(textbox, 'swift')
-    await user.keyboard('swiftar')
+    fireEvent(document, new Event('selectionchange'))
+    await user.keyboard('ar')
 
     expect(textbox).toHaveFocus()
-    expect(container.querySelector('.suggestion-insert')).toHaveTextContent('swiftar')
+    await waitFor(() => expect(container.querySelector('.suggestion-insert')).toHaveTextContent(/^ar$/))
     expect(suggestionStore.getState().suggestions).toHaveLength(1)
   })
 

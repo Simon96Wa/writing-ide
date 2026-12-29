@@ -145,6 +145,10 @@ export function GlobalTooltipLayer() {
     pendingTargetRef.current = target
 
     openTimeoutRef.current = window.setTimeout(() => {
+      if (!target.isConnected) {
+        hideTooltip()
+        return
+      }
       visibleTargetRef.current = target
       pendingTargetRef.current = null
       const tooltipState = buildTooltipState(target)
@@ -189,6 +193,7 @@ export function GlobalTooltipLayer() {
       if (visibleTargetRef.current) refreshVisibleTooltip()
     }
 
+    document.addEventListener('click', hideTooltip, true)
     document.addEventListener('pointerover', handleEnter, true)
     document.addEventListener('pointerout', handleLeave, true)
     document.addEventListener('mouseover', handleEnter, true)
@@ -199,6 +204,7 @@ export function GlobalTooltipLayer() {
     window.addEventListener('resize', handleWindowChange)
 
     return () => {
+      document.removeEventListener('click', hideTooltip, true)
       document.removeEventListener('pointerover', handleEnter, true)
       document.removeEventListener('pointerout', handleLeave, true)
       document.removeEventListener('mouseover', handleEnter, true)

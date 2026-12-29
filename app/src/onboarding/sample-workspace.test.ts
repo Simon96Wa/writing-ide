@@ -15,10 +15,10 @@ describe('sample workspace acknowledgements content', () => {
   it('includes the current core workflows in Getting Started', async () => {
     const content = await sampleWorkspaceFileAccess.readFile('sample://workspace/GettingStarted.md')
 
-    expect(content).toContain('## Prompt Builder')
+    expect(content).toContain('## Try Chat')
     expect(content).toContain('## PDF reader')
-    expect(content).toContain('## Bubble Menu')
-    expect(content).toContain('## Slash commands')
-    expect(content).toContain('## Chat and streaming')
+    expect(content).toContain('## Bubble Menus')
+    expect(content).toContain('**Prompt Builder**')
+    expect(content).toContain('https://github.com/Simon96Wa/writing-ide')
   })
 })

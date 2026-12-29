@@ -183,7 +183,7 @@
 .panel-empty {
   padding: 18px;
   border-radius: var(--radius-sm);
-  border: 1px dashed var(--panel-border);
+  border: 1px solid var(--panel-border);
   background: #fffdf9;
   color: var(--muted);
   font-size: 14px;
@@ -328,10 +328,7 @@
 
 .settings-dialog-backdrop {
   position: fixed;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  left: 52px;
+  inset: 0;
   z-index: 30;
   display: flex;
   align-items: center;
@@ -348,6 +345,47 @@
   background: #fffdf8;
   box-shadow: 0 28px 80px rgba(54, 36, 18, 0.22);
   overflow: hidden;
+}
+
+.browser-help::backdrop {
+  background: rgba(34, 25, 18, 0.42);
+  backdrop-filter: blur(6px);
+}
+
+dialog.browser-help {
+  margin: auto;
+  padding: 0;
+  overflow: auto;
+  color: inherit;
+}
+
+.browser-help ol {
+  padding-left: 1.4em;
+}
+
+.browser-help-link,
+.browser-help strong:has(img) {
+  white-space: nowrap;
+}
+
+.browser-help-link button {
+  margin-inline: 4px;
+  vertical-align: middle;
+}
+
+.browser-help-link svg {
+  width: 16px;
+  height: 16px;
+  fill: currentColor;
+}
+
+.browser-help img {
+  vertical-align: middle;
+  margin-right: 6px;
+}
+
+.browser-help li + li {
+  margin-top: 10px;
 }
 
 .settings-dialog-header {
